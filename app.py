@@ -7,7 +7,7 @@ app = Flask(__name__)
 
 
 def extract_playlist_id(raw_url: str):
-    match = re.search(r"playlist/([a-zA-Z0-9]+)", raw_url.strip())
+    match = re.search(r"playlist/([a-zA-Z0-9]+)", (raw_url or "").strip())
     return match.group(1) if match else None
 
 
@@ -77,10 +77,25 @@ def analyze():
         return jsonify({"error": "Please paste a valid Spotify playlist link."}), 400
 
     try:
-        playlist = fetch_playlist_data(playlist_id)
-        return jsonify(playlist)
+        return jsonify(fetch_playlist_data(playlist_id))
     except Exception as e:
         return jsonify({"error": f"Could not fetch playlist: {e}"}), 500
+
+
+@app.route("/api/compare", methods=["POST"])
+def compare():
+    data = request.get_json() or {}
+    id_a = extract_playlist_id(data.get("url_a", ""))
+    id_b = extract_playlist_id(data.get("url_b", ""))
+    if not id_a or not id_b:
+        return jsonify({"error": "Please paste two valid Spotify playlist links to compare."}), 400
+
+    try:
+        pl_a = fetch_playlist_data(id_a)
+        pl_b = fetch_playlist_data(id_b)
+        return jsonify({"playlist_a": pl_a, "playlist_b": pl_b})
+    except Exception as e:
+        return jsonify({"error": f"Could not compare playlists: {e}"}), 500
 
 
 if __name__ == "__main__":
