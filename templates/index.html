@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Statify — Spotify Playlist Analyzer & Comparator</title>
+  <title>Statify — Spotify Playlist Analyzer &amp; Comparator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121212'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%231db954' stroke-width='4'/%3E%3Crect x='20' y='34' width='5' height='12' rx='2' fill='%231db954'/%3E%3Crect x='29.5' y='24' width='5' height='22' rx='2' fill='%231db954'/%3E%3Crect x='39' y='18' width='5' height='28' rx='2' fill='%231db954'/%3E%3C/svg%3E" />
   <style>
     :root {
@@ -185,4 +185,612 @@
         <span class="dot"></span>
         <h1>Statify</h1>
       </div>
-      <p class="sub">Analyze any public playlist for
+      <p class="sub">Analyze any public playlist for deep track stats, top artists, and vibe mixes—or compare two playlists and blend their vibes.</p>
+
+      <div class="auth-row" id="authBar">
+        <a href="/login" class="connect-link" id="loginLink">Connect Spotify</a>
+      </div>
+
+      <div class="mode-switch">
+        <button type="button" id="modeSingle" class="active">Single Playlist</button>
+        <button type="button" id="modeCompare">Playlist vs. Playlist</button>
+      </div>
+
+      <form class="bar" id="singleForm">
+        <input id="urlInput" type="text" placeholder="https://open.spotify.com/playlist/..." required />
+        <button type="submit" class="primary" id="analyzeBtn">Analyze</button>
+      </form>
+
+      <form class="compare-stack hidden" id="compareForm">
+        <div class="bar">
+          <input id="urlA" type="text" placeholder="Playlist A link (https://open.spotify.com/playlist/...)" required />
+        </div>
+        <div class="bar">
+          <input id="urlB" type="text" placeholder="Playlist B link (https://open.spotify.com/playlist/...)" required />
+          <button type="submit" class="primary" id="compareBtn">Compare</button>
+        </div>
+      </form>
+
+      <div class="msg" id="msg"></div>
+    </div>
+
+    <section class="card hidden" id="results">
+      <div class="pl-header">
+        <h2 id="plTitle" style="margin: 0; font-size: 1.4rem; letter-spacing: -0.02em;"></h2>
+        <div class="muted" id="plMeta"></div>
+      </div>
+
+      <div class="stats" id="statsGrid"></div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h3 class="panel-title">Top Artists (by Songs)</h3>
+          <div id="topArtists"></div>
+        </div>
+        <div class="panel">
+          <h3 class="panel-title">Track Length Pacing</h3>
+          <div id="pacingBox"></div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top: 14px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+          <h3 class="panel-title" style="margin: 0;">Vibe &amp; Remix Mix Generator</h3>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" id="copyGenBtn">Copy Mix</button>
+            <button type="button" class="primary" id="saveMixBtn">Save to Spotify</button>
+          </div>
+        </div>
+        <p class="muted" style="margin: 6px 0 8px;">
+          Type a vibe or mood to mix with this playlist—it pulls outside songs matching that mood alongside tracks from the playlist.
+        </p>
+        <div class="gen-controls">
+          <input id="vibeQuery" class="gen-input" type="text" placeholder="Vibe / mood to mix in (e.g. upbeat, late night, hype, chill)..." />
+          <select id="mixSize">
+            <option value="8">8 tracks</option>
+            <option value="12" selected>12 tracks</option>
+            <option value="20">20 tracks</option>
+          </select>
+          <button type="button" class="primary" id="genBtn">Generate Mix</button>
+        </div>
+        <div id="genStatus" class="muted" style="margin-top: 8px;"></div>
+        <div id="genList" style="margin-top: 8px;"></div>
+      </div>
+
+      <div class="tabs" id="tabs">
+        <button type="button" data-view="all" class="active">All Tracks</button>
+        <button type="button" data-view="longest">Longest First</button>
+        <button type="button" data-view="clean">Clean Only</button>
+        <button type="button" data-view="quick">Quick (&lt; 3:00)</button>
+        <button type="button" id="copyBtn" style="margin-left: auto;">Copy Current List</button>
+      </div>
+
+      <div id="list" style="margin-top: 10px;"></div>
+    </section>
+
+    <section class="card hidden" id="compareResults">
+      <div class="pl-header">
+        <h2 id="cmpTitle" style="margin: 0; font-size: 1.4rem; letter-spacing: -0.02em;"></h2>
+        <div class="muted" id="cmpSub"></div>
+      </div>
+
+      <div class="stats" id="cmpStatsGrid"></div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h3 class="panel-title">Shared Artists</h3>
+          <div id="sharedArtistsBox"></div>
+        </div>
+        <div class="panel">
+          <h3 class="panel-title">Shared Tracks</h3>
+          <div id="sharedTracksBox"></div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top: 14px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+          <h3 class="panel-title" style="margin: 0;">Two-Vibe Playlist Builder</h3>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" id="copyBlendBtn">Copy Output</button>
+            <button type="button" class="primary" id="saveBlendBtn">Save to Spotify</button>
+          </div>
+        </div>
+        <p class="muted" style="margin: 6px 0 10px;">
+          <strong>Mixed Vibe Blend</strong> weaves A, B, and outside vibe-matched tracks. <strong>Mega Two-Vibe + Extras</strong> builds one big playlist combining A, B, and outside songs. <strong>AI Cross-Vibe</strong> curates outside tracks that bridge both moods.
+        </p>
+        <div class="gen-controls">
+          <select id="blendMode">
+            <option value="mixed-vibe">Mixed Vibe Blend (Curated Cross-Vibe)</option>
+            <option value="mega-plus-extras">Mega Two-Vibe + Extra Songs</option>
+            <option value="ai-cross-vibe">AI Cross-Vibe Discovery (Outside Songs)</option>
+          </select>
+          <input id="blendVibeInput" class="gen-input" type="text" placeholder="Optional extra vibe keyword (e.g. late night, chill, hype)..." />
+          <select id="blendSize">
+            <option value="16">16 tracks</option>
+            <option value="24" selected>24 tracks</option>
+            <option value="36">36 tracks</option>
+          </select>
+          <button type="button" class="primary" id="buildBlendBtn">Build Playlist</button>
+        </div>
+        <div id="blendStatus" class="muted" style="margin-top: 10px;"></div>
+        <div id="blendList" style="margin-top: 8px;"></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    let currentPlaylist = null;
+    let currentPlaylistUrl = "";
+    let currentView = "all";
+    let visibleTracks = [];
+    let generatedMix = [];
+    let generatedBlend = [];
+
+    function fmt(sec) {
+      const s = Math.max(0, Math.round(sec));
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    }
+
+    function parseArtists(artistStr) {
+      return (artistStr || "")
+        .split(",")
+        .map((a) => a.trim())
+        .filter(Boolean);
+    }
+
+    function summarizeTracks(tracks) {
+      const count = tracks.length;
+      const totalSec = tracks.reduce((s, t) => s + (t.sec || 0), 0);
+      const avgSec = count ? totalSec / count : 0;
+      const longest = [...tracks].sort((a, b) => (b.sec || 0) - (a.sec || 0))[0];
+      const explicitCount = tracks.filter((t) => t.explicit).length;
+      const explicitPct = count ? ((explicitCount / count) * 100).toFixed(1) : "0.0";
+      return { count, totalSec, avgSec, longest, explicitCount, explicitPct };
+    }
+
+    function getTopArtists(tracks) {
+      const counts = new Map();
+      for (const t of tracks) {
+        for (const name of parseArtists(t.artist)) {
+          const cur = counts.get(name) || { name, count: 0, sec: 0 };
+          cur.count += 1;
+          cur.sec += t.sec || 0;
+          counts.set(name, cur);
+        }
+      }
+      return [...counts.values()].sort((a, b) => b.count - a.count || b.sec - a.sec).slice(0, 5);
+    }
+
+    function renderInsights(tracks) {
+      const topArtists = getTopArtists(tracks);
+      document.getElementById("topArtists").innerHTML = topArtists.length
+        ? topArtists.map((a, idx) => `
+            <div class="artist-item">
+              <span><strong>${idx + 1}.</strong> ${a.name}</span>
+              <span class="muted">${a.count} ${a.count === 1 ? "song" : "songs"} · ${fmt(a.sec)}</span>
+            </div>`).join("")
+        : `<div class="muted">No artist data available.</div>`;
+
+      const total = tracks.length || 1;
+      const quickCount = tracks.filter((t) => t.sec < 150).length;
+      const midCount = tracks.filter((t) => t.sec >= 150 && t.sec <= 270).length;
+      const longCount = tracks.filter((t) => t.sec > 270).length;
+
+      const buckets = [
+        { label: "Quick Hits (< 2:30)", count: quickCount },
+        { label: "Standard (2:30 – 4:30)", count: midCount },
+        { label: "Extended (> 4:30)", count: longCount },
+      ];
+
+      document.getElementById("pacingBox").innerHTML = buckets.map((b) => {
+        const pct = Math.round((b.count / total) * 100);
+        return `
+          <div class="pace-row">
+            <div class="pace-top"><span>${b.label}</span><span>${b.count} (${pct}%)</span></div>
+            <div class="pace-track"><div class="pace-fill" style="width: ${pct}%;"></div></div>
+          </div>`;
+      }).join("");
+    }
+
+    function renderTrackRows(targetId, tracks, emptyText, showSource = false) {
+      const el = document.getElementById(targetId);
+      el.innerHTML = tracks.length
+        ? tracks.map((t, i) => `
+            <div class="row">
+              <div>
+                <span class="track-num">${i + 1}</span>
+                <strong>${t.title}</strong>
+                ${t.explicit ? '<span class="badge">E</span>' : ""}
+                <span class="muted"> — ${t.artist}</span>
+                ${showSource && t.source ? `<span class="pill-tag" style="margin-left: 8px;">${t.source}</span>` : ""}
+              </div>
+              <div class="muted" style="font-variant-numeric: tabular-nums;">${fmt(t.sec)}</div>
+            </div>`).join("")
+        : `<div class="muted" style="padding: 12px 6px;">${emptyText}</div>`;
+    }
+
+    async function generateMix() {
+      if (!currentPlaylist || !currentPlaylistUrl) return;
+      const mood = document.getElementById("vibeQuery").value.trim();
+      const limit = parseInt(document.getElementById("mixSize").value, 10) || 12;
+      const statusEl = document.getElementById("genStatus");
+      const btn = document.getElementById("genBtn");
+
+      btn.disabled = true;
+      statusEl.textContent = mood
+        ? `Mixing "${currentPlaylist.title}" with "${mood}" vibe + outside songs...`
+        : `Mixing "${currentPlaylist.title}" with outside vibe tracks...`;
+
+      try {
+        const res = await fetch("/api/single-vibe-mix", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: currentPlaylistUrl,
+            mood,
+            limit,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not generate mix.");
+
+        generatedMix = data.tracks || [];
+        const outCount = data.outside_count ?? generatedMix.filter((t) => t.is_outside).length;
+        statusEl.textContent = mood
+          ? `Generated ${generatedMix.length} tracks for "${mood}" (${outCount} outside songs mixed in).`
+          : `Generated ${generatedMix.length} tracks (${outCount} outside songs mixed in).`;
+        renderTrackRows("genList", generatedMix, "No tracks generated.", true);
+      } catch (err) {
+        statusEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function scoreTrackToTarget(track, targetAvgSec, targetExplicitRatio, keyword) {
+      const durDiff = Math.abs((track.sec || 0) - targetAvgSec);
+      const durScore = Math.max(0, 100 - durDiff / 2);
+      const expScore = Math.abs((track.explicit ? 1 : 0) - targetExplicitRatio) < 0.5 ? 15 : 0;
+      const kw = (keyword || "").toLowerCase();
+      const kwScore = kw && (`${track.title} ${track.artist}`).toLowerCase().includes(kw) ? 35 : 0;
+      return durScore + expScore + kwScore;
+    }
+
+    async function buildTwoVibePlaylist() {
+      const mode = document.getElementById("blendMode").value;
+      const vibeNote = document.getElementById("blendVibeInput").value.trim();
+      const targetSize = parseInt(document.getElementById("blendSize").value, 10) || 24;
+      const statusEl = document.getElementById("blendStatus");
+      const btn = document.getElementById("buildBlendBtn");
+
+      btn.disabled = true;
+      statusEl.textContent = "Building cross-mixed vibe playlist with outside songs...";
+
+      try {
+        const res = await fetch("/api/blend", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url_a: document.getElementById("urlA").value,
+            url_b: document.getElementById("urlB").value,
+            vibe_note: vibeNote,
+            count: Math.min(24, Math.max(8, Math.floor(targetSize / 2))),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not generate vibe playlist.");
+
+        const a = data.playlist_a;
+        const b = data.playlist_b;
+        const extras = data.extra_tracks || [];
+        const aiTracks = data.ai_tracks || [];
+        const sa = summarizeTracks(a.tracks);
+        const sb = summarizeTracks(b.tracks);
+
+        const blendedAvgSec = (sa.avgSec + sb.avgSec) / 2 || 210;
+        const blendedExplicitRatio =
+          ((parseFloat(sa.explicitPct) || 0) + (parseFloat(sb.explicitPct) || 0)) / 200;
+
+        if (mode === "ai-cross-vibe") {
+          generatedBlend = aiTracks;
+          statusEl.textContent = `Built AI Cross-Vibe Mix: ${generatedBlend.length} outside songs tailored to ${a.title} + ${b.title}.`;
+          renderTrackRows("blendList", generatedBlend, "No AI cross-vibe tracks returned.", true);
+          return;
+        }
+
+        const outsidePool = aiTracks.length ? [...aiTracks, ...extras] : [...extras];
+        const tagA = a.tracks.map((t) => ({ ...t, source: `Playlist A (${a.title})` }));
+        const tagB = b.tracks.map((t) => ({ ...t, source: `Playlist B (${b.title})` }));
+
+        if (mode === "mega-plus-extras") {
+          const combined = [];
+          const maxLen = Math.max(tagA.length, tagB.length, outsidePool.length);
+          const seen = new Set();
+          for (let i = 0; i < maxLen; i++) {
+            for (const bucket of [tagA, outsidePool, tagB]) {
+              if (i < bucket.length) {
+                const item = bucket[i];
+                const key = `${item.title.toLowerCase()}||${item.artist.toLowerCase()}`;
+                if (!seen.has(key)) {
+                  seen.add(key);
+                  combined.push(item);
+                }
+              }
+            }
+          }
+          generatedBlend = combined;
+          const outsideCount = generatedBlend.filter((t) => t.is_outside).length;
+          statusEl.textContent = `Built Mega Two-Vibe + Extras: ${generatedBlend.length} tracks (${outsideCount} outside vibe tracks woven in).`;
+        } else {
+          const scoredExtras = outsidePool
+            .map((t) => ({ ...t, _score: scoreTrackToTarget(t, blendedAvgSec, blendedExplicitRatio, vibeNote) }))
+            .sort((x, y) => y._score - x._score);
+
+          const sliceSize = Math.max(4, Math.floor(targetSize / 3));
+          const pickEvenly = (arr, n) => {
+            if (!arr.length) return [];
+            const step = arr.length / Math.min(n, arr.length);
+            const out = [];
+            for (let i = 0; i < Math.min(n, arr.length); i++) {
+              out.push(arr[Math.floor(i * step)]);
+            }
+            return out;
+          };
+
+          const partA = pickEvenly(tagA, sliceSize);
+          const partB = pickEvenly(tagB, sliceSize);
+          const partExtra = scoredExtras.slice(0, Math.max(sliceSize, targetSize - partA.length - partB.length));
+
+          const mixed = [];
+          const seen = new Set();
+          const maxPick = Math.max(partA.length, partB.length, partExtra.length);
+          for (let i = 0; i < maxPick && mixed.length < targetSize; i++) {
+            for (const group of [partA, partExtra, partB]) {
+              if (i < group.length && mixed.length < targetSize) {
+                const item = group[i];
+                const key = `${item.title.toLowerCase()}||${item.artist.toLowerCase()}`;
+                if (!seen.has(key)) {
+                  seen.add(key);
+                  mixed.push(item);
+                }
+              }
+            }
+          }
+
+          generatedBlend = mixed;
+          const outsideCount = mixed.filter((t) => t.is_outside).length;
+          statusEl.textContent = `Built Mixed Vibe Blend: ${generatedBlend.length} tracks (${outsideCount} outside vibe songs + tracks from A & B).`;
+        }
+
+        renderTrackRows("blendList", generatedBlend, "No tracks could be blended.", true);
+      } catch (err) {
+        statusEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderView() {
+      if (!currentPlaylist) return;
+      let tracks = [...currentPlaylist.tracks];
+
+      if (currentView === "longest") tracks.sort((a, b) => b.sec - a.sec);
+      if (currentView === "clean") tracks = tracks.filter((t) => !t.explicit);
+      if (currentView === "quick") tracks = tracks.filter((t) => t.sec < 180);
+
+      visibleTracks = tracks;
+      renderTrackRows("list", visibleTracks, "No tracks match this filter.");
+    }
+
+    function setMode(mode) {
+      const isCompare = mode === "compare";
+      document.getElementById("modeSingle").classList.toggle("active", !isCompare);
+      document.getElementById("modeCompare").classList.toggle("active", isCompare);
+      document.getElementById("singleForm").classList.toggle("hidden", isCompare);
+      document.getElementById("compareForm").classList.toggle("hidden", !isCompare);
+      document.getElementById("results").classList.add("hidden");
+      document.getElementById("compareResults").classList.add("hidden");
+      document.getElementById("msg").textContent = "";
+    }
+
+    document.getElementById("modeSingle").addEventListener("click", () => setMode("single"));
+    document.getElementById("modeCompare").addEventListener("click", () => setMode("compare"));
+
+    document.getElementById("singleForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById("msg");
+      const btn = document.getElementById("analyzeBtn");
+      msg.className = "msg";
+      msg.textContent = "Analyzing playlist...";
+      btn.disabled = true;
+
+      try {
+        const rawUrl = document.getElementById("urlInput").value;
+        const res = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: rawUrl }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Something went wrong.");
+
+        currentPlaylist = data;
+        currentPlaylistUrl = rawUrl;
+        msg.textContent = "";
+        document.body.classList.add("has-results");
+        document.getElementById("compareResults").classList.add("hidden");
+        document.getElementById("results").classList.remove("hidden");
+        document.getElementById("plTitle").textContent = data.title;
+        document.getElementById("plMeta").textContent = `By ${data.owner}`;
+
+        const s = summarizeTracks(data.tracks);
+        document.getElementById("statsGrid").innerHTML = `
+          <div class="stat"><div class="stat-label">Total Tracks</div><div class="stat-val">${s.count}</div></div>
+          <div class="stat"><div class="stat-label">Total Runtime</div><div class="stat-val">${fmt(s.totalSec)}</div></div>
+          <div class="stat"><div class="stat-label">Avg Length</div><div class="stat-val">${fmt(s.avgSec)}</div></div>
+          <div class="stat"><div class="stat-label">Longest Track</div><div class="stat-val">${s.longest ? fmt(s.longest.sec) : "0:00"}</div></div>
+          <div class="stat"><div class="stat-label">Explicit Share</div><div class="stat-val">${s.explicitPct}%</div></div>
+        `;
+
+        renderInsights(data.tracks);
+        generateMix();
+        renderView();
+      } catch (err) {
+        msg.className = "msg error";
+        msg.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("compareForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById("msg");
+      const btn = document.getElementById("compareBtn");
+      msg.className = "msg";
+      msg.textContent = "Comparing both playlists...";
+      btn.disabled = true;
+
+      try {
+        const res = await fetch("/api/compare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url_a: document.getElementById("urlA").value,
+            url_b: document.getElementById("urlB").value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Comparison failed.");
+
+        const a = data.playlist_a;
+        const b = data.playlist_b;
+        const sa = summarizeTracks(a.tracks);
+        const sb = summarizeTracks(b.tracks);
+
+        const artistsA = new Set(a.tracks.flatMap((t) => parseArtists(t.artist).map((x) => x.toLowerCase())));
+        const artistsB = new Map();
+        for (const t of b.tracks) {
+          for (const raw of parseArtists(t.artist)) {
+            const key = raw.toLowerCase();
+            if (artistsA.has(key) && !artistsB.has(key)) artistsB.set(key, raw);
+          }
+        }
+        const sharedArtists = [...artistsB.values()];
+
+        const trackMapA = new Map(a.tracks.map((t) => [`${t.title.toLowerCase()}__${t.artist.toLowerCase()}`, t]));
+        const sharedTracks = b.tracks.filter((t) =>
+          trackMapA.has(`${t.title.toLowerCase()}__${t.artist.toLowerCase()}`)
+        );
+
+        msg.textContent = "";
+        document.body.classList.add("has-results");
+        document.getElementById("results").classList.add("hidden");
+        document.getElementById("compareResults").classList.remove("hidden");
+        document.getElementById("cmpTitle").textContent = `${a.title} vs. ${b.title}`;
+        document.getElementById("cmpSub").textContent = `A: ${a.owner} · B: ${b.owner}`;
+
+        document.getElementById("cmpStatsGrid").innerHTML = `
+          <div class="stat"><div class="stat-label">Tracks (A vs B)</div><div class="stat-val">${sa.count} vs ${sb.count}</div></div>
+          <div class="stat"><div class="stat-label">Runtime (A vs B)</div><div class="stat-val">${fmt(sa.totalSec)} vs ${fmt(sb.totalSec)}</div></div>
+          <div class="stat"><div class="stat-label">Avg Length (A vs B)</div><div class="stat-val">${fmt(sa.avgSec)} vs ${fmt(sb.avgSec)}</div></div>
+          <div class="stat"><div class="stat-label">Explicit % (A vs B)</div><div class="stat-val">${sa.explicitPct}% vs ${sb.explicitPct}%</div></div>
+          <div class="stat"><div class="stat-label">Shared Tracks</div><div class="stat-val">${sharedTracks.length}</div></div>
+        `;
+
+        document.getElementById("sharedArtistsBox").innerHTML = sharedArtists.length
+          ? sharedArtists.map((name, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${name}</span></div>`).join("")
+          : `<div class="muted">No overlapping artists found.</div>`;
+
+        document.getElementById("sharedTracksBox").innerHTML = sharedTracks.length
+          ? sharedTracks.map((t, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${t.title} <span class="muted">— ${t.artist}</span></span></div>`).join("")
+          : `<div class="muted">No exact overlapping tracks found.</div>`;
+
+        generatedBlend = [];
+        document.getElementById("blendStatus").textContent = "";
+        document.getElementById("blendList").innerHTML = "";
+      } catch (err) {
+        msg.className = "msg error";
+        msg.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    async function refreshAuthStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const st = await res.json();
+        const authBar = document.getElementById("authBar");
+        if (st.logged_in) {
+          authBar.innerHTML = `<span class="muted">Connected as <strong>${st.user_name}</strong> · </span><a href="/logout" style="color: var(--green); font-size: 0.84rem; text-decoration: none; font-weight: 600;">Log out</a>`;
+        }
+      } catch (_) {}
+    }
+
+    async function saveTracksToSpotify(tracks, defaultName, btnId) {
+      if (!tracks || !tracks.length) return;
+      const btn = document.getElementById(btnId);
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+      try {
+        const res = await fetch("/api/save-playlist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: defaultName, tracks }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not save playlist.");
+        btn.textContent = `Saved (${data.added_count} tracks)!`;
+        setTimeout(() => (btn.textContent = prev), 2500);
+      } catch (err) {
+        alert(err.message);
+        btn.textContent = prev;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.getElementById("buildBlendBtn").addEventListener("click", buildTwoVibePlaylist);
+    document.getElementById("genBtn").addEventListener("click", generateMix);
+
+    document.getElementById("saveMixBtn").addEventListener("click", () =>
+      saveTracksToSpotify(generatedMix, `${currentPlaylist?.title || "Statify"} Mix`, "saveMixBtn")
+    );
+    document.getElementById("saveBlendBtn").addEventListener("click", () =>
+      saveTracksToSpotify(generatedBlend, "Statify Two-Vibe Blend", "saveBlendBtn")
+    );
+
+    document.querySelectorAll("[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-view]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentView = btn.getAttribute("data-view");
+        renderView();
+      });
+    });
+
+    async function copyTracks(tracks, btnId, defaultLabel) {
+      const text = tracks.map((t, i) => `${i + 1}. ${t.title} — ${t.artist} (${fmt(t.sec)})`).join("\n");
+      if (!text) return;
+      await navigator.clipboard.writeText(text);
+      const btn = document.getElementById(btnId);
+      btn.textContent = "Copied!";
+      setTimeout(() => (btn.textContent = defaultLabel), 1500);
+    }
+
+    document.getElementById("copyBtn").addEventListener("click", () =>
+      copyTracks(visibleTracks, "copyBtn", "Copy Current List")
+    );
+    document.getElementById("copyGenBtn").addEventListener("click", () =>
+      copyTracks(generatedMix, "copyGenBtn", "Copy Mix")
+    );
+    document.getElementById("copyBlendBtn").addEventListener("click", () =>
+      copyTracks(generatedBlend, "copyBlendBtn", "Copy Output")
+    );
+
+    refreshAuthStatus();
+  </script>
+</body>
+</html>
