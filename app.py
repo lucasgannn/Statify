@@ -1,11 +1,19 @@
 import json
 import os
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth
+
+try:
+    from google import genai
+    from google.genai import types
+except Exception:
+    genai = None
+    types = None
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "statify-session-secret-key-2026")
@@ -34,7 +42,7 @@ def get_oauth():
     )
 
 
-def get_user_spotify():
+def get_valid_access_token():
     token_info = session.get("token_info")
     if not token_info or not CLIENT_ID or not CLIENT_SECRET:
         return None
@@ -45,7 +53,14 @@ def get_user_spotify():
             return None
         token_info = oauth.refresh_access_token(refresh_token)
         session["token_info"] = token_info
-    return spotipy.Spotify(auth=token_info["access_token"])
+    return token_info.get("access_token")
+
+
+def get_user_spotify():
+    access_token = get_valid_access_token()
+    if not access_token:
+        return None
+    return spotipy.Spotify(auth=access_token)
 
 
 def extract_playlist_id(raw_url: str):
@@ -57,6 +72,12 @@ def fetch_html(url: str, timeout: int = 15) -> str:
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="ignore")
+
+
+def fetch_json(url: str, timeout: int = 12) -> dict:
+    req = urllib.request.Request(url, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="ignore"))
 
 
 def fetch_playlist_data(playlist_id: str) -> dict:
@@ -102,40 +123,233 @@ def fetch_playlist_data(playlist_id: str) -> dict:
     }
 
 
-def discover_extra_tracks(seed_terms: list[str], exclude_ids: set[str], max_extra: int = 25) -> list[dict]:
-    extra_tracks = []
-    seen_keys = set()
+def extract_top_artists(tracks: list[dict], limit: int = 3) -> list[str]:
+    counts = {}
+    for t in tracks:
+        for part in (t.get("artist") or "").split(","):
+            name = part.strip()
+            if name:
+                counts[name] = counts.get(name, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
+    return [name for name, _ in ranked[:limit]]
 
-    for term in seed_terms[:3]:
-        clean_term = term.strip()
-        if not clean_term:
-            continue
+
+def infer_vibe_tags(pl_a: dict, pl_b: dict, vibe_note: str) -> list[str]:
+    text = f"{pl_a.get('title', '')} {pl_b.get('title', '')} {vibe_note}".lower()
+    tags = []
+
+    if any(w in text for w in ["sad", "woe", "cry", "melancholy", "slow", "night", "dark", "lonely"]):
+        tags.extend(["indie melancholic", "dream pop alt"])
+    if any(w in text for w in ["rock", "grunge", "dad", "classic", "alt", "punk", "90s", "2000s"]):
+        tags.extend(["alternative rock", "90s grunge"])
+    if any(w in text for w in ["chill", "lo-fi", "lofi", "calm", "soft", "ambient"]):
+        tags.extend(["chill indie", "acoustic mood"])
+    if any(w in text for w in ["hype", "gym", "party", "upbeat", "fast", "club"]):
+        tags.extend(["alt dance", "energetic indie"])
+
+    if not tags:
+        tags = ["indie rock alternative", "moody alternative"]
+    return tags[:3]
+
+
+def discover_outside_vibe_tracks(
+    pl_a: dict,
+    pl_b: dict,
+    vibe_note: str = "",
+    max_extra: int = 30,
+) -> list[dict]:
+    existing_keys = set()
+    for pl in (pl_a, pl_b):
+        for t in pl.get("tracks", []):
+            title_l = (t.get("title") or "").strip().lower()
+            artist_l = (t.get("artist") or "").strip().lower()
+            if title_l:
+                existing_keys.add(f"{title_l}||{artist_l}")
+                existing_keys.add(title_l)
+
+    top_a = extract_top_artists(pl_a.get("tracks", []), limit=2)
+    top_b = extract_top_artists(pl_b.get("tracks", []), limit=2)
+    vibe_tags = infer_vibe_tags(pl_a, pl_b, vibe_note)
+
+    queries = []
+    if vibe_note.strip():
+        queries.append(vibe_note.strip())
+    for a in top_a:
+        queries.append(f"{a} similar")
+    for b in top_b:
+        queries.append(f"{b} similar")
+    for tag in vibe_tags:
+        queries.append(tag)
+
+    discovered = []
+    seen_out = set()
+
+    for q in queries[:6]:
+        encoded = urllib.parse.quote(q)
+        url = f"https://itunes.apple.com/search?term={encoded}&media=music&entity=song&limit=15"
         try:
-            search_url = f"https://open.spotify.com/search/{urllib.parse.quote(clean_term)}/playlists"
-            html = fetch_html(search_url, timeout=10)
-            found_ids = re.findall(r"/playlist/([a-zA-Z0-9]{22})", html)
-            for pid in found_ids:
-                if pid in exclude_ids:
-                    continue
-                exclude_ids.add(pid)
-                try:
-                    pl = fetch_playlist_data(pid)
-                    for t in pl.get("tracks", [])[:12]:
-                        key = f"{t['title'].lower()}||{t['artist'].lower()}"
-                        if key in seen_keys:
-                            continue
-                        seen_keys.add(key)
-                        t_copy = dict(t)
-                        t_copy["source"] = f"Discover ({pl['title']})"
-                        extra_tracks.append(t_copy)
-                        if len(extra_tracks) >= max_extra:
-                            return extra_tracks
-                except Exception:
-                    continue
+            payload = fetch_json(url, timeout=10)
         except Exception:
             continue
 
-    return extra_tracks
+        for item in payload.get("results", []):
+            title = (item.get("trackName") or "").strip()
+            artist = (item.get("artistName") or "").strip()
+            if not title or not artist:
+                continue
+
+            lower_title = title.lower()
+            if any(bad in lower_title for bad in ["karaoke", "tribute", "instrumental version", "8-bit"]):
+                continue
+
+            full_key = f"{lower_title}||{artist.lower()}"
+            if full_key in existing_keys or lower_title in existing_keys or full_key in seen_out:
+                continue
+
+            seen_out.add(full_key)
+            sec = int((item.get("trackTimeMillis", 0) or 0) // 1000)
+            is_explicit = (item.get("trackExplicitness") or "").lower() == "explicit"
+
+            discovered.append({
+                "title": title,
+                "artist": artist,
+                "sec": sec,
+                "explicit": is_explicit,
+                "source": f"Outside Vibe ({item.get('primaryGenreName') or q})",
+                "is_outside": True,
+            })
+            if len(discovered) >= max_extra:
+                return discovered
+
+    return discovered
+
+
+def enrich_track_metadata(title: str, artist: str) -> tuple[int, bool]:
+    try:
+        q = urllib.parse.quote(f"{title} {artist}")
+        data = fetch_json(
+            f"https://itunes.apple.com/search?term={q}&media=music&entity=song&limit=1",
+            timeout=8,
+        )
+        results = data.get("results", [])
+        if results:
+            sec = int((results[0].get("trackTimeMillis", 210000) or 210000) // 1000)
+            explicit = (results[0].get("trackExplicitness") or "").lower() == "explicit"
+            return sec, explicit
+    except Exception:
+        pass
+    return 210, False
+
+
+def get_ai_cross_mix_tracks(pl_a: dict, pl_b: dict, vibe_note: str = "", count: int = 12) -> list[dict]:
+    api_key = os.environ.get("GEMINI_API_KEY")
+    fallback_tracks = discover_outside_vibe_tracks(pl_a, pl_b, vibe_note=vibe_note, max_extra=max(count * 2, 20))
+
+    if not api_key or genai is None or types is None:
+        return fallback_tracks[:count]
+
+    existing_titles = {
+        (t.get("title") or "").strip().lower()
+        for pl in (pl_a, pl_b)
+        for t in pl.get("tracks", [])
+    }
+    sample_a = [f"{t['title']} — {t['artist']}" for t in pl_a.get("tracks", [])[:15]]
+    sample_b = [f"{t['title']} — {t['artist']}" for t in pl_b.get("tracks", [])[:15]]
+
+    prompt = f"""
+You are a music curator building a cross-mixed playlist that blends two distinct vibes into one cohesive mood.
+Do NOT simply pick songs from Playlist A or Playlist B—suggest real songs OUTSIDE both playlists that bridge their vibes.
+
+Playlist A: "{pl_a.get('title', 'Playlist A')}"
+Sample tracks from A: {sample_a}
+
+Playlist B: "{pl_b.get('title', 'Playlist B')}"
+Sample tracks from B: {sample_b}
+
+Extra vibe guidance from user: "{vibe_note or 'None'}"
+Return {count} cross-mixed songs that fit the combined vibe.
+"""
+
+    try:
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema={
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "title": {"type": "STRING"},
+                            "artist": {"type": "STRING"},
+                            "vibe_reason": {"type": "STRING"},
+                        },
+                        "required": ["title", "artist"],
+                    },
+                },
+            ),
+        )
+        suggestions = json.loads(response.text or "[]")
+    except Exception:
+        return fallback_tracks[:count]
+
+    enriched = []
+    seen = set()
+    for item in suggestions:
+        title = (item.get("title") or "").strip()
+        artist = (item.get("artist") or "").strip()
+        if not title or not artist or title.lower() in existing_titles:
+            continue
+        key = f"{title.lower()}||{artist.lower()}"
+        if key in seen:
+            continue
+        seen.add(key)
+        sec, explicit = enrich_track_metadata(title, artist)
+        reason = (item.get("vibe_reason") or "AI Cross-Vibe").strip()
+        enriched.append({
+            "title": title,
+            "artist": artist,
+            "sec": sec,
+            "explicit": explicit,
+            "source": f"AI Vibe: {reason[:36]}",
+            "is_outside": True,
+        })
+        if len(enriched) >= count:
+            break
+
+    if len(enriched) < count:
+        for fb in fallback_tracks:
+            key = f"{fb['title'].lower()}||{fb['artist'].lower()}"
+            if key not in seen and fb["title"].lower() not in existing_titles:
+                seen.add(key)
+                enriched.append(fb)
+                if len(enriched) >= count:
+                    break
+
+    return enriched
+
+
+def spotify_api_request(method: str, path: str, access_token: str, body: dict | None = None) -> dict:
+    url = f"https://api.spotify.com/v1{path}"
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
+            return json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"Spotify API {e.code} on {path}: {detail or e.reason}")
 
 
 @app.route("/")
@@ -216,6 +430,7 @@ def blend():
     id_a = extract_playlist_id(data.get("url_a", ""))
     id_b = extract_playlist_id(data.get("url_b", ""))
     vibe_note = (data.get("vibe_note") or "").strip()
+    count = max(6, min(24, int(data.get("count", 12) or 12)))
 
     if not id_a or not id_b:
         return jsonify({"error": "Please paste two valid Spotify playlist links first."}), 400
@@ -223,22 +438,14 @@ def blend():
     try:
         pl_a = fetch_playlist_data(id_a)
         pl_b = fetch_playlist_data(id_b)
+        extra_tracks = discover_outside_vibe_tracks(pl_a, pl_b, vibe_note=vibe_note, max_extra=30)
+        ai_tracks = get_ai_cross_mix_tracks(pl_a, pl_b, vibe_note=vibe_note, count=count)
 
-        seed_terms = []
-        if vibe_note:
-            seed_terms.append(vibe_note)
-        seed_terms.append(f"{pl_a['title']} {pl_b['title']}")
-        for pl in (pl_a, pl_b):
-            if pl["tracks"]:
-                first_artist = pl["tracks"][0]["artist"].split(",")[0].strip()
-                if first_artist:
-                    seed_terms.append(first_artist)
-
-        extra_tracks = discover_extra_tracks(seed_terms, {id_a, id_b}, max_extra=24)
         return jsonify({
             "playlist_a": pl_a,
             "playlist_b": pl_b,
             "extra_tracks": extra_tracks,
+            "ai_tracks": ai_tracks,
         })
     except Exception as e:
         return jsonify({"error": f"Could not build vibe mix: {e}"}), 500
@@ -246,10 +453,11 @@ def blend():
 
 @app.route("/api/save-playlist", methods=["POST"])
 def save_playlist():
-    sp = get_user_spotify()
-    if not sp:
+    access_token = get_valid_access_token()
+    if not access_token:
         return jsonify({"error": "Click 'Connect Spotify' first to log into your Spotify account."}), 401
 
+    sp = spotipy.Spotify(auth=access_token)
     data = request.get_json() or {}
     name = (data.get("name") or "Statify Mix").strip()[:100] or "Statify Mix"
     tracks = data.get("tracks") or []
@@ -257,9 +465,6 @@ def save_playlist():
         return jsonify({"error": "Generate a mix first before saving to Spotify."}), 400
 
     try:
-        me = sp.current_user()
-        user_id = me["id"]
-
         uris = []
         seen_uris = set()
         for t in tracks[:100]:
@@ -280,29 +485,4 @@ def save_playlist():
                     uris.append(uri)
 
         if not uris:
-            return jsonify({"error": "Could not match those tracks on Spotify to add to a playlist."}), 400
-
-        created = sp.user_playlist_create(
-            user=user_id,
-            name=name,
-            public=False,
-            description="Created with Statify",
-        )
-        playlist_id = created["id"]
-
-        for i in range(0, len(uris), 100):
-            sp.playlist_add_items(playlist_id, uris[i:i + 100])
-
-        return jsonify({
-            "ok": True,
-            "playlist_name": created.get("name", name),
-            "playlist_url": created.get("external_urls", {}).get("spotify"),
-            "added_count": len(uris),
-            "requested_count": len(tracks),
-        })
-    except Exception as e:
-        return jsonify({"error": f"Failed to save playlist to Spotify: {e}"}), 500
-
-
-if __name__ == "__main__":
-    app.run(debug=True)
+            return jsonify({"error":
