@@ -1,13 +1,9 @@
-import os
+import json
 import re
+import urllib.request
 from flask import Flask, render_template, request, jsonify
-import spotipy
-from spotipy.oauth2 import SpotifyClientCredentials
 
 app = Flask(__name__)
-
-CLIENT_ID = os.environ.get("SPOTIPY_CLIENT_ID")
-CLIENT_SECRET = os.environ.get("SPOTIPY_CLIENT_SECRET")
 
 
 def extract_playlist_id(raw_url: str):
@@ -16,45 +12,55 @@ def extract_playlist_id(raw_url: str):
 
 
 def fetch_playlist_data(playlist_id: str) -> dict:
-    if not CLIENT_ID or not CLIENT_SECRET:
-        raise RuntimeError("Missing SPOTIPY_CLIENT_ID or SPOTIPY_CLIENT_SECRET on server.")
-
-    auth_manager = SpotifyClientCredentials(
-        client_id=CLIENT_ID,
-        client_secret=CLIENT_SECRET,
+    embed_url = f"https://open.spotify.com/embed/playlist/{playlist_id}"
+    req = urllib.request.Request(
+        embed_url,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            )
+        },
     )
-    sp = spotipy.Spotify(auth_manager=auth_manager)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        html = resp.read().decode("utf-8", errors="ignore")
 
-    meta = sp.playlist(playlist_id, fields="name,owner.display_name,followers.total")
+    match = re.search(
+        r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',
+        html,
+        re.DOTALL,
+    )
+    if not match:
+        raise RuntimeError("Could not read playlist data. Make sure the playlist is set to Public.")
+
+    payload = json.loads(match.group(1))
+    entity = (
+        payload.get("props", {})
+        .get("pageProps", {})
+        .get("state", {})
+        .get("data", {})
+        .get("entity", {})
+    )
+    if not entity or not entity.get("trackList"):
+        raise RuntimeError("No tracks found. Make sure the playlist is Public and not empty.")
+
     tracks = []
-    offset = 0
-
-    while True:
-        batch = sp.playlist_items(
-            playlist_id,
-            offset=offset,
-            limit=100,
-            fields="items(track(name,duration_ms,explicit,artists(name))),next",
-        )
-        for item in batch["items"]:
-            t = item.get("track")
-            if not t or not t.get("name"):
-                continue
-            tracks.append({
-                "title": t["name"],
-                "artist": ", ".join(a["name"] for a in t.get("artists", [])),
-                "sec": t.get("duration_ms", 0) // 1000,
-                "explicit": bool(t.get("explicit", False)),
-            })
-        if not batch.get("next"):
-            break
-        offset += 100
+    for item in entity.get("trackList", []):
+        title = item.get("title")
+        if not title:
+            continue
+        tracks.append({
+            "title": title,
+            "artist": item.get("subtitle", "Unknown Artist"),
+            "sec": item.get("duration", 0) // 1000,
+            "explicit": bool(item.get("isExplicit", False)),
+        })
 
     return {
         "id": playlist_id,
-        "title": meta["name"],
-        "owner": meta["owner"]["display_name"],
-        "followers": meta["followers"]["total"],
+        "title": entity.get("name") or entity.get("title") or "Untitled Playlist",
+        "owner": entity.get("subtitle") or "Spotify User",
+        "followers": 0,
         "tracks": tracks,
     }
 
