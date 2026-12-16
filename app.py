@@ -1,14 +1,35 @@
 import json
+import os
 import re
 import urllib.request
 from flask import Flask, render_template, request, jsonify
+import spotipy
+from spotipy.oauth2 import SpotifyClientCredentials
 
 app = Flask(__name__)
+
+CLIENT_ID = os.environ.get("SPOTIPY_CLIENT_ID")
+CLIENT_SECRET = os.environ.get("SPOTIPY_CLIENT_SECRET")
 
 
 def extract_playlist_id(raw_url: str):
     match = re.search(r"playlist/([a-zA-Z0-9]+)", raw_url.strip())
     return match.group(1) if match else None
+
+
+def get_follower_count(playlist_id: str) -> int:
+    if not CLIENT_ID or not CLIENT_SECRET:
+        return 0
+    try:
+        auth_manager = SpotifyClientCredentials(
+            client_id=CLIENT_ID,
+            client_secret=CLIENT_SECRET,
+        )
+        sp = spotipy.Spotify(auth_manager=auth_manager)
+        meta = sp.playlist(playlist_id, fields="followers.total")
+        return int(meta.get("followers", {}).get("total", 0))
+    except Exception:
+        return 0
 
 
 def fetch_playlist_data(playlist_id: str) -> dict:
@@ -60,7 +81,7 @@ def fetch_playlist_data(playlist_id: str) -> dict:
         "id": playlist_id,
         "title": entity.get("name") or entity.get("title") or "Untitled Playlist",
         "owner": entity.get("subtitle") or "Spotify User",
-        "followers": 0,
+        "followers": get_follower_count(playlist_id),
         "tracks": tracks,
     }
 
