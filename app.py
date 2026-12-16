@@ -482,4 +482,43 @@ def save_playlist():
                 uri = items[0].get("uri")
                 if uri and uri not in seen_uris:
                     seen_uris.add(uri)
-                    uris.append(
+                    uris.append(uri)
+
+        if not uris:
+            return jsonify({"error": "Could not match those tracks on Spotify to add to a playlist."}), 400
+
+        created = spotify_api_request(
+            "POST",
+            "/me/playlists",
+            access_token,
+            body={
+                "name": name,
+                "public": False,
+                "description": "Created with Statify",
+            },
+        )
+        playlist_id = created.get("id")
+        if not playlist_id:
+            raise RuntimeError("Spotify did not return a playlist ID.")
+
+        for i in range(0, len(uris), 100):
+            spotify_api_request(
+                "POST",
+                f"/playlists/{playlist_id}/items",
+                access_token,
+                body={"uris": uris[i:i + 100]},
+            )
+
+        return jsonify({
+            "ok": True,
+            "playlist_name": created.get("name", name),
+            "playlist_url": created.get("external_urls", {}).get("spotify"),
+            "added_count": len(uris),
+            "requested_count": len(tracks),
+        })
+    except Exception as e:
+        return jsonify({"error": f"Failed to save playlist to Spotify: {e}"}), 500
+
+
+if __name__ == "__main__":
+    app.run(debug=True)
