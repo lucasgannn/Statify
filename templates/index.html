@@ -240,15 +240,11 @@
             <button type="button" class="primary" id="saveMixBtn">Save to Spotify</button>
           </div>
         </div>
+        <p class="muted" style="margin: 6px 0 8px;">
+          Type a vibe or mood to mix with this playlist—it pulls outside songs matching that mood alongside tracks from the playlist.
+        </p>
         <div class="gen-controls">
-          <select id="vibeSelect">
-            <option value="balanced">Balanced Mix</option>
-            <option value="quick">Quick Hits (&lt; 2:30)</option>
-            <option value="extended">Extended / Slow Burns (&gt; 4:00)</option>
-            <option value="clean">Clean Only</option>
-            <option value="top-artists">Heavy Rotation (Top Artists)</option>
-          </select>
-          <input id="vibeQuery" class="gen-input" type="text" placeholder="Optional vibe/artist/word (e.g. night, remix)..." />
+          <input id="vibeQuery" class="gen-input" type="text" placeholder="Vibe / mood to mix in (e.g. upbeat, late night, hype, chill)..." />
           <select id="mixSize">
             <option value="8">8 tracks</option>
             <option value="12" selected>12 tracks</option>
@@ -256,7 +252,8 @@
           </select>
           <button type="button" class="primary" id="genBtn">Generate Mix</button>
         </div>
-        <div id="genList" style="margin-top: 10px;"></div>
+        <div id="genStatus" class="muted" style="margin-top: 8px;"></div>
+        <div id="genList" style="margin-top: 8px;"></div>
       </div>
 
       <div class="tabs" id="tabs">
@@ -322,6 +319,7 @@
 
   <script>
     let currentPlaylist = null;
+    let currentPlaylistUrl = "";
     let currentView = "all";
     let visibleTracks = [];
     let generatedMix = [];
@@ -410,39 +408,42 @@
         : `<div class="muted" style="padding: 12px 6px;">${emptyText}</div>`;
     }
 
-    function generateMix() {
-      if (!currentPlaylist) return;
-      const vibe = document.getElementById("vibeSelect").value;
-      const query = document.getElementById("vibeQuery").value.trim().toLowerCase();
+    async function generateMix() {
+      if (!currentPlaylist || !currentPlaylistUrl) return;
+      const mood = document.getElementById("vibeQuery").value.trim();
       const limit = parseInt(document.getElementById("mixSize").value, 10) || 12;
+      const statusEl = document.getElementById("genStatus");
+      const btn = document.getElementById("genBtn");
 
-      let pool = [...currentPlaylist.tracks];
-      const topSet = new Set(getTopArtists(pool).slice(0, 3).map((a) => a.name.toLowerCase()));
+      btn.disabled = true;
+      statusEl.textContent = mood
+        ? `Mixing "${currentPlaylist.title}" with "${mood}" vibe + outside songs...`
+        : `Mixing "${currentPlaylist.title}" with outside vibe tracks...`;
 
-      if (vibe === "quick") pool = pool.filter((t) => t.sec < 150);
-      if (vibe === "extended") pool = pool.filter((t) => t.sec > 240);
-      if (vibe === "clean") pool = pool.filter((t) => !t.explicit);
-      if (vibe === "top-artists") {
-        pool = pool.filter((t) => parseArtists(t.artist).some((a) => topSet.has(a.toLowerCase())));
+      try {
+        const res = await fetch("/api/single-vibe-mix", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: currentPlaylistUrl,
+            mood,
+            limit,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not generate mix.");
+
+        generatedMix = data.tracks || [];
+        const outCount = data.outside_count ?? generatedMix.filter((t) => t.is_outside).length;
+        statusEl.textContent = mood
+          ? `Generated ${generatedMix.length} tracks for "${mood}" (${outCount} outside songs mixed in).`
+          : `Generated ${generatedMix.length} tracks (${outCount} outside songs mixed in).`;
+        renderTrackRows("genList", generatedMix, "No tracks generated.", true);
+      } catch (err) {
+        statusEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
       }
-
-      if (query) {
-        const matched = pool.filter(
-          (t) => t.title.toLowerCase().includes(query) || t.artist.toLowerCase().includes(query)
-        );
-        if (matched.length) pool = matched;
-      }
-
-      if (!pool.length) pool = [...currentPlaylist.tracks];
-
-      const step = pool.length / Math.min(limit, pool.length);
-      const picked = [];
-      for (let i = 0; i < Math.min(limit, pool.length); i++) {
-        picked.push(pool[Math.floor(i * step)]);
-      }
-
-      generatedMix = picked;
-      renderTrackRows("genList", generatedMix, "No tracks matched that vibe filter.");
     }
 
     function scoreTrackToTarget(track, targetAvgSec, targetExplicitRatio, keyword) {
@@ -603,15 +604,17 @@
       btn.disabled = true;
 
       try {
+        const rawUrl = document.getElementById("urlInput").value;
         const res = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: document.getElementById("urlInput").value }),
+          body: JSON.stringify({ url: rawUrl }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Something went wrong.");
 
         currentPlaylist = data;
+        currentPlaylistUrl = rawUrl;
         msg.textContent = "";
         document.body.classList.add("has-results");
         document.getElementById("compareResults").classList.add("hidden");
