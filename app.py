@@ -1,10 +1,19 @@
 import json
+import os
 import re
 import urllib.parse
 import urllib.request
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for
+import spotipy
+from spotipy.oauth2 import SpotifyOAuth
 
 app = Flask(__name__)
+app.secret_key = os.environ.get("FLASK_SECRET_KEY", "statify-session-secret-key-2026")
+
+CLIENT_ID = os.environ.get("SPOTIPY_CLIENT_ID")
+CLIENT_SECRET = os.environ.get("SPOTIPY_CLIENT_SECRET")
+REDIRECT_URI = os.environ.get("SPOTIPY_REDIRECT_URI", "https://statify-iqhv.onrender.com/callback")
+SCOPE = "playlist-modify-public playlist-modify-private user-read-private"
 
 HEADERS = {
     "User-Agent": (
@@ -13,6 +22,30 @@ HEADERS = {
     ),
     "Accept-Language": "en-US,en;q=0.9",
 }
+
+
+def get_oauth():
+    return SpotifyOAuth(
+        client_id=CLIENT_ID,
+        client_secret=CLIENT_SECRET,
+        redirect_uri=REDIRECT_URI,
+        scope=SCOPE,
+        cache_path=None,
+    )
+
+
+def get_user_spotify():
+    token_info = session.get("token_info")
+    if not token_info or not CLIENT_ID or not CLIENT_SECRET:
+        return None
+    oauth = get_oauth()
+    if oauth.is_token_expired(token_info):
+        refresh_token = token_info.get("refresh_token")
+        if not refresh_token:
+            return None
+        token_info = oauth.refresh_access_token(refresh_token)
+        session["token_info"] = token_info
+    return spotipy.Spotify(auth=token_info["access_token"])
 
 
 def extract_playlist_id(raw_url: str):
@@ -110,6 +143,44 @@ def home():
     return render_template("index.html")
 
 
+@app.route("/login")
+def login():
+    if not CLIENT_ID or not CLIENT_SECRET:
+        return "Missing SPOTIPY_CLIENT_ID or SPOTIPY_CLIENT_SECRET environment variables.", 500
+    return redirect(get_oauth().get_authorize_url())
+
+
+@app.route("/callback")
+def callback():
+    code = request.args.get("code")
+    if code:
+        token_info = get_oauth().get_access_token(code, as_dict=True)
+        session["token_info"] = token_info
+    return redirect(url_for("home"))
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("home"))
+
+
+@app.route("/api/status")
+def api_status():
+    sp = get_user_spotify()
+    if not sp:
+        return jsonify({"logged_in": False})
+    try:
+        me = sp.current_user()
+        return jsonify({
+            "logged_in": True,
+            "user_name": me.get("display_name") or me.get("id") or "Spotify User",
+        })
+    except Exception:
+        session.pop("token_info", None)
+        return jsonify({"logged_in": False})
+
+
 @app.route("/api/analyze", methods=["POST"])
 def analyze():
     data = request.get_json() or {}
@@ -171,6 +242,66 @@ def blend():
         })
     except Exception as e:
         return jsonify({"error": f"Could not build vibe mix: {e}"}), 500
+
+
+@app.route("/api/save-playlist", methods=["POST"])
+def save_playlist():
+    sp = get_user_spotify()
+    if not sp:
+        return jsonify({"error": "Click 'Connect Spotify' first to log into your Spotify account."}), 401
+
+    data = request.get_json() or {}
+    name = (data.get("name") or "Statify Mix").strip()[:100] or "Statify Mix"
+    tracks = data.get("tracks") or []
+    if not tracks:
+        return jsonify({"error": "Generate a mix first before saving to Spotify."}), 400
+
+    try:
+        me = sp.current_user()
+        user_id = me["id"]
+
+        uris = []
+        seen_uris = set()
+        for t in tracks[:100]:
+            title = (t.get("title") or "").strip()
+            artist = (t.get("artist") or "").split(",")[0].strip()
+            if not title:
+                continue
+            q = f"track:{title} artist:{artist}" if artist else f"track:{title}"
+            res = sp.search(q=q, type="track", limit=1)
+            items = res.get("tracks", {}).get("items", [])
+            if not items and artist:
+                res = sp.search(q=f"{title} {artist}", type="track", limit=1)
+                items = res.get("tracks", {}).get("items", [])
+            if items:
+                uri = items[0].get("uri")
+                if uri and uri not in seen_uris:
+                    seen_uris.add(uri)
+                    uris.append(uri)
+
+        if not uris:
+            return jsonify({"error": "Could not match those tracks on Spotify to add to a playlist."}), 400
+
+        created = sp.user_playlist_create(
+            user=user_id,
+            name=name,
+            public=False,
+            description="Created with Statify",
+        )
+        playlist_id = created["id"]
+
+        for i in range(0, len(uris), 100):
+            sp.playlist_add_items(playlist_id, uris[i:i + 100])
+
+        return jsonify({
+            "ok": True,
+            "playlist_name": created.get("name", name),
+            "playlist_url": created.get("external_urls", {}).get("spotify"),
+            "added_count": len(uris),
+            "requested_count": len(tracks),
+        })
+    except Exception as e:
+        return jsonify({"error": f"Failed to save playlist to Spotify: {e}"}), 500
 
 
 if __name__ == "__main__":
