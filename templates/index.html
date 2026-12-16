@@ -5,53 +5,101 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Statify — Spotify Playlist Analyzer</title>
   <style>
+    :root {
+      --bg: #121212;
+      --surface: #181818;
+      --surface-hover: #242424;
+      --border: #2a2a2a;
+      --text: #ffffff;
+      --muted: #b3b3b3;
+      --green: #1db954;
+      --green-hover: #1ed760;
+    }
+    * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
-      background: #fafafa;
-      color: #111;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      background: radial-gradient(circle at 50% -10%, rgba(29, 185, 84, 0.22), transparent 48%), var(--bg);
+      color: var(--text);
     }
-    .wrap { max-width: 780px; margin: 0 auto; padding: 48px 20px 80px; }
-    h1 { font-size: 1.6rem; margin: 0 0 6px; letter-spacing: -0.02em; }
-    .sub { color: #666; margin: 0 0 22px; font-size: 0.95rem; }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 52px 20px 88px; }
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    .dot {
+      width: 12px; height: 12px; border-radius: 50%;
+      background: var(--green); box-shadow: 0 0 14px rgba(29, 185, 84, 0.7);
+    }
+    h1 { font-size: 1.85rem; margin: 0; letter-spacing: -0.03em; font-weight: 800; }
+    .sub { color: var(--muted); margin: 0 0 26px; font-size: 0.96rem; line-height: 1.5; }
     .bar {
-      display: flex; gap: 10px; background: #fff;
-      border: 1px solid #e5e5e5; border-radius: 12px; padding: 8px;
+      display: flex; gap: 10px; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 999px; padding: 7px 8px 7px 18px;
+      transition: border-color 0.15s ease;
     }
-    input { flex: 1; border: none; outline: none; font: inherit; padding: 8px 10px; }
+    .bar:focus-within { border-color: var(--green); }
+    input {
+      flex: 1; border: none; outline: none; font: inherit;
+      background: transparent; color: var(--text); font-size: 0.95rem;
+    }
+    input::placeholder { color: #727272; }
     button {
-      font: inherit; font-size: 0.9rem; font-weight: 500;
-      border: 1px solid #e5e5e5; background: #fff; color: #111;
-      border-radius: 8px; padding: 9px 14px; cursor: pointer;
+      font: inherit; font-size: 0.88rem; font-weight: 600;
+      border: 1px solid var(--border); background: #222222; color: var(--text);
+      border-radius: 999px; padding: 9px 16px; cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
     }
-    button.primary { background: #111; color: #fff; border-color: #111; }
-    button.active { background: #111; color: #fff; border-color: #111; }
-    .msg { margin-top: 12px; color: #666; font-size: 0.88rem; }
+    button:hover { background: var(--surface-hover); }
+    button:active { transform: scale(0.98); }
+    button.primary {
+      background: var(--green); color: #000000; border-color: var(--green);
+      font-weight: 700; padding: 10px 22px;
+    }
+    button.primary:hover { background: var(--green-hover); border-color: var(--green-hover); }
+    button.active {
+      background: var(--green); color: #000000; border-color: var(--green); font-weight: 700;
+    }
+    .msg { margin-top: 14px; color: var(--muted); font-size: 0.9rem; padding-left: 8px; }
+    .msg.error { color: #f87171; }
     .card {
-      margin-top: 20px; background: #fff; border: 1px solid #e5e5e5;
-      border-radius: 12px; padding: 20px;
+      margin-top: 24px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 24px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
     }
+    .pl-header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
     .stats {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 12px; margin-top: 14px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px; margin-top: 18px;
     }
-    .stat { border: 1px solid #e5e5e5; border-radius: 10px; padding: 12px; }
-    .stat-label { font-size: 0.78rem; color: #666; }
-    .stat-val { font-size: 1.1rem; font-weight: 600; margin-top: 2px; }
-    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+    .stat {
+      background: #1f1f1f; border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 16px;
+    }
+    .stat-label { font-size: 0.76rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-val { font-size: 1.25rem; font-weight: 700; margin-top: 4px; color: var(--green); }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
     .row {
-      display: flex; justify-content: space-between; gap: 12px;
-      padding: 10px 0; border-bottom: 1px solid #eee; font-size: 0.92rem;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 11px 12px; border-radius: 8px; font-size: 0.93rem;
+      transition: background 0.12s ease;
     }
-    .row:last-child { border-bottom: none; }
-    .muted { color: #666; font-size: 0.83rem; }
+    .row:hover { background: var(--surface-hover); }
+    .track-num { color: var(--muted); display: inline-block; width: 26px; font-variant-numeric: tabular-nums; }
+    .badge {
+      display: inline-block; font-size: 0.68rem; font-weight: 700;
+      background: #333; color: var(--muted); padding: 1px 5px;
+      border-radius: 3px; margin-left: 6px; vertical-align: middle;
+    }
+    .muted { color: var(--muted); font-size: 0.85rem; }
     .hidden { display: none; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>Statify</h1>
-    <p class="sub">Paste any public Spotify playlist link to analyze it immediately, then explore filtered views.</p>
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>Statify</h1>
+    </div>
+    <p class="sub">Paste any public Spotify playlist link to inspect runtime stats, explicit ratios, and filtered tracklists.</p>
 
     <form class="bar" id="form">
       <input id="urlInput" type="text" placeholder="https://open.spotify.com/playlist/..." required />
@@ -60,8 +108,11 @@
     <div class="msg" id="msg"></div>
 
     <section class="card hidden" id="results">
-      <h2 id="plTitle" style="margin: 0; font-size: 1.25rem;"></h2>
-      <div class="muted" id="plMeta"></div>
+      <div class="pl-header">
+        <h2 id="plTitle" style="margin: 0; font-size: 1.4rem; letter-spacing: -0.02em;"></h2>
+        <div class="muted" id="plMeta"></div>
+      </div>
+
       <div class="stats" id="statsGrid"></div>
 
       <div class="tabs" id="tabs">
@@ -69,10 +120,10 @@
         <button type="button" data-view="longest">Longest Songs First</button>
         <button type="button" data-view="clean">Clean Tracks Only</button>
         <button type="button" data-view="quick">Quick Tracks (&lt; 3:00)</button>
-        <button type="button" id="copyBtn">Copy Current List</button>
+        <button type="button" id="copyBtn" style="margin-left: auto;">Copy Current List</button>
       </div>
 
-      <div id="list" style="margin-top: 14px;"></div>
+      <div id="list" style="margin-top: 10px;"></div>
     </section>
   </div>
 
@@ -98,16 +149,22 @@
       listEl.innerHTML = tracks.length
         ? tracks.map((t, i) => `
             <div class="row">
-              <div><strong>${i + 1}. ${t.title}</strong> <span class="muted">— ${t.artist}${t.explicit ? " · Explicit" : ""}</span></div>
-              <div class="muted">${fmt(t.sec)}</div>
+              <div>
+                <span class="track-num">${i + 1}</span>
+                <strong>${t.title}</strong>
+                ${t.explicit ? '<span class="badge">E</span>' : ""}
+                <span class="muted"> — ${t.artist}</span>
+              </div>
+              <div class="muted" style="font-variant-numeric: tabular-nums;">${fmt(t.sec)}</div>
             </div>`).join("")
-        : `<div class="muted" style="padding: 12px 0;">No tracks match this filter.</div>`;
+        : `<div class="muted" style="padding: 16px 8px;">No tracks match this filter.</div>`;
     }
 
     document.getElementById("form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const msg = document.getElementById("msg");
       const btn = document.getElementById("analyzeBtn");
+      msg.className = "msg";
       msg.textContent = "Fetching playlist from Spotify...";
       btn.disabled = true;
 
@@ -138,6 +195,7 @@
         `;
         renderView();
       } catch (err) {
+        msg.className = "msg error";
         msg.textContent = err.message;
       } finally {
         btn.disabled = false;
