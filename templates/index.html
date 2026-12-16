@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Statify — Spotify Playlist Analyzer</title>
+  <title>Statify — Spotify Playlist Analyzer &amp; Comparator</title>
   <style>
     :root {
       --bg: #121212;
@@ -33,13 +33,13 @@
     }
     .wrap {
       width: 100%;
-      max-width: 860px;
+      max-width: 880px;
       margin: 0 auto;
-      padding: 36px 20px 72px;
+      padding: 36px 20px 76px;
     }
     .hero {
       text-align: center;
-      max-width: 620px;
+      max-width: 640px;
       margin: 0 auto;
     }
     .brand {
@@ -54,13 +54,19 @@
       background: var(--green); box-shadow: 0 0 14px rgba(29, 185, 84, 0.7);
     }
     h1 { font-size: 1.95rem; margin: 0; letter-spacing: -0.03em; font-weight: 800; }
-    .sub { color: var(--muted); margin: 0 auto 24px; font-size: 0.96rem; line-height: 1.5; }
+    .sub { color: var(--muted); margin: 0 auto 18px; font-size: 0.96rem; line-height: 1.5; }
+    .mode-switch {
+      display: inline-flex; gap: 8px; margin-bottom: 18px;
+      background: var(--surface); border: 1px solid var(--border);
+      padding: 5px; border-radius: 999px;
+    }
     .bar {
       display: flex; gap: 10px; background: var(--surface);
       border: 1px solid var(--border); border-radius: 999px; padding: 7px 8px 7px 18px;
       transition: border-color 0.15s ease;
     }
     .bar:focus-within { border-color: var(--green); }
+    .compare-stack { display: flex; flex-direction: column; gap: 10px; }
     input, select {
       border: none; outline: none; font: inherit;
       background: transparent; color: var(--text); font-size: 0.94rem;
@@ -155,12 +161,28 @@
         <span class="dot"></span>
         <h1>Statify</h1>
       </div>
-      <p class="sub">Deep track stats, top artists, pacing breakdowns, and vibe-filtered playlist mixes—no login needed.</p>
+      <p class="sub">Analyze any public playlist for deep track stats, top artists, and vibe mixes—or compare two playlists head-to-head.</p>
 
-      <form class="bar" id="form">
+      <div class="mode-switch">
+        <button type="button" id="modeSingle" class="active">Single Playlist</button>
+        <button type="button" id="modeCompare">Playlist vs. Playlist</button>
+      </div>
+
+      <form class="bar" id="singleForm">
         <input id="urlInput" type="text" placeholder="https://open.spotify.com/playlist/..." required />
         <button type="submit" class="primary" id="analyzeBtn">Analyze</button>
       </form>
+
+      <form class="compare-stack hidden" id="compareForm">
+        <div class="bar">
+          <input id="urlA" type="text" placeholder="Playlist A link (https://open.spotify.com/playlist/...)" required />
+        </div>
+        <div class="bar">
+          <input id="urlB" type="text" placeholder="Playlist B link (https://open.spotify.com/playlist/...)" required />
+          <button type="submit" class="primary" id="compareBtn">Compare</button>
+        </div>
+      </form>
+
       <div class="msg" id="msg"></div>
     </div>
 
@@ -196,7 +218,7 @@
             <option value="clean">Clean Only</option>
             <option value="top-artists">Heavy Rotation (Top Artists)</option>
           </select>
-          <input id="vibeQuery" class="gen-input" type="text" placeholder="Optional vibe/artist/word (e.g. night, remix, lana)..." />
+          <input id="vibeQuery" class="gen-input" type="text" placeholder="Optional vibe/artist/word (e.g. night, remix)..." />
           <select id="mixSize">
             <option value="8">8 tracks</option>
             <option value="12" selected>12 tracks</option>
@@ -217,6 +239,26 @@
 
       <div id="list" style="margin-top: 10px;"></div>
     </section>
+
+    <section class="card hidden" id="compareResults">
+      <div class="pl-header">
+        <h2 id="cmpTitle" style="margin: 0; font-size: 1.4rem; letter-spacing: -0.02em;"></h2>
+        <div class="muted" id="cmpSub"></div>
+      </div>
+
+      <div class="stats" id="cmpStatsGrid"></div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h3 class="panel-title">Shared Artists</h3>
+          <div id="sharedArtistsBox"></div>
+        </div>
+        <div class="panel">
+          <h3 class="panel-title">Shared Tracks</h3>
+          <div id="sharedTracksBox"></div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <script>
@@ -235,6 +277,16 @@
         .split(",")
         .map((a) => a.trim())
         .filter(Boolean);
+    }
+
+    function summarizeTracks(tracks) {
+      const count = tracks.length;
+      const totalSec = tracks.reduce((s, t) => s + (t.sec || 0), 0);
+      const avgSec = count ? totalSec / count : 0;
+      const longest = [...tracks].sort((a, b) => (b.sec || 0) - (a.sec || 0))[0];
+      const explicitCount = tracks.filter((t) => t.explicit).length;
+      const explicitPct = count ? ((explicitCount / count) * 100).toFixed(1) : "0.0";
+      return { count, totalSec, avgSec, longest, explicitCount, explicitPct };
     }
 
     function getTopArtists(tracks) {
@@ -322,7 +374,6 @@
 
       if (!pool.length) pool = [...currentPlaylist.tracks];
 
-      // Evenly sample across the pool so the mix feels varied rather than only the first N songs
       const step = pool.length / Math.min(limit, pool.length);
       const picked = [];
       for (let i = 0; i < Math.min(limit, pool.length); i++) {
@@ -345,7 +396,21 @@
       renderTrackRows("list", visibleTracks, "No tracks match this filter.");
     }
 
-    document.getElementById("form").addEventListener("submit", async (e) => {
+    function setMode(mode) {
+      const isCompare = mode === "compare";
+      document.getElementById("modeSingle").classList.toggle("active", !isCompare);
+      document.getElementById("modeCompare").classList.toggle("active", isCompare);
+      document.getElementById("singleForm").classList.toggle("hidden", isCompare);
+      document.getElementById("compareForm").classList.toggle("hidden", !isCompare);
+      document.getElementById("results").classList.add("hidden");
+      document.getElementById("compareResults").classList.add("hidden");
+      document.getElementById("msg").textContent = "";
+    }
+
+    document.getElementById("modeSingle").addEventListener("click", () => setMode("single"));
+    document.getElementById("modeCompare").addEventListener("click", () => setMode("compare"));
+
+    document.getElementById("singleForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const msg = document.getElementById("msg");
       const btn = document.getElementById("analyzeBtn");
@@ -365,28 +430,93 @@
         currentPlaylist = data;
         msg.textContent = "";
         document.body.classList.add("has-results");
+        document.getElementById("compareResults").classList.add("hidden");
         document.getElementById("results").classList.remove("hidden");
         document.getElementById("plTitle").textContent = data.title;
         document.getElementById("plMeta").textContent = `By ${data.owner}`;
 
-        const count = data.tracks.length;
-        const totalSec = data.tracks.reduce((s, t) => s + t.sec, 0);
-        const avgSec = count ? totalSec / count : 0;
-        const longest = [...data.tracks].sort((a, b) => b.sec - a.sec)[0];
-        const explicitCount = data.tracks.filter((t) => t.explicit).length;
-        const explicitPct = count ? ((explicitCount / count) * 100).toFixed(1) : "0.0";
-
+        const s = summarizeTracks(data.tracks);
         document.getElementById("statsGrid").innerHTML = `
-          <div class="stat"><div class="stat-label">Total Tracks</div><div class="stat-val">${count}</div></div>
-          <div class="stat"><div class="stat-label">Total Runtime</div><div class="stat-val">${fmt(totalSec)}</div></div>
-          <div class="stat"><div class="stat-label">Avg Length</div><div class="stat-val">${fmt(avgSec)}</div></div>
-          <div class="stat"><div class="stat-label">Longest Track</div><div class="stat-val">${longest ? fmt(longest.sec) : "0:00"}</div></div>
-          <div class="stat"><div class="stat-label">Explicit Share</div><div class="stat-val">${explicitPct}%</div></div>
+          <div class="stat"><div class="stat-label">Total Tracks</div><div class="stat-val">${s.count}</div></div>
+          <div class="stat"><div class="stat-label">Total Runtime</div><div class="stat-val">${fmt(s.totalSec)}</div></div>
+          <div class="stat"><div class="stat-label">Avg Length</div><div class="stat-val">${fmt(s.avgSec)}</div></div>
+          <div class="stat"><div class="stat-label">Longest Track</div><div class="stat-val">${s.longest ? fmt(s.longest.sec) : "0:00"}</div></div>
+          <div class="stat"><div class="stat-label">Explicit Share</div><div class="stat-val">${s.explicitPct}%</div></div>
         `;
 
         renderInsights(data.tracks);
         generateMix();
         renderView();
+      } catch (err) {
+        msg.className = "msg error";
+        msg.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("compareForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById("msg");
+      const btn = document.getElementById("compareBtn");
+      msg.className = "msg";
+      msg.textContent = "Comparing both playlists...";
+      btn.disabled = true;
+
+      try {
+        const res = await fetch("/api/compare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url_a: document.getElementById("urlA").value,
+            url_b: document.getElementById("urlB").value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Comparison failed.");
+
+        const a = data.playlist_a;
+        const b = data.playlist_b;
+        const sa = summarizeTracks(a.tracks);
+        const sb = summarizeTracks(b.tracks);
+
+        const artistsA = new Set(a.tracks.flatMap((t) => parseArtists(t.artist).map((x) => x.toLowerCase())));
+        const artistsB = new Map();
+        for (const t of b.tracks) {
+          for (const raw of parseArtists(t.artist)) {
+            const key = raw.toLowerCase();
+            if (artistsA.has(key) && !artistsB.has(key)) artistsB.set(key, raw);
+          }
+        }
+        const sharedArtists = [...artistsB.values()];
+
+        const trackMapA = new Map(a.tracks.map((t) => [`${t.title.toLowerCase()}__${t.artist.toLowerCase()}`, t]));
+        const sharedTracks = b.tracks.filter((t) =>
+          trackMapA.has(`${t.title.toLowerCase()}__${t.artist.toLowerCase()}`)
+        );
+
+        msg.textContent = "";
+        document.body.classList.add("has-results");
+        document.getElementById("results").classList.add("hidden");
+        document.getElementById("compareResults").classList.remove("hidden");
+        document.getElementById("cmpTitle").textContent = `${a.title} vs. ${b.title}`;
+        document.getElementById("cmpSub").textContent = `A: ${a.owner} · B: ${b.owner}`;
+
+        document.getElementById("cmpStatsGrid").innerHTML = `
+          <div class="stat"><div class="stat-label">Tracks (A vs B)</div><div class="stat-val">${sa.count} vs ${sb.count}</div></div>
+          <div class="stat"><div class="stat-label">Runtime (A vs B)</div><div class="stat-val">${fmt(sa.totalSec)} vs ${fmt(sb.totalSec)}</div></div>
+          <div class="stat"><div class="stat-label">Avg Length (A vs B)</div><div class="stat-val">${fmt(sa.avgSec)} vs ${fmt(sb.avgSec)}</div></div>
+          <div class="stat"><div class="stat-label">Explicit % (A vs B)</div><div class="stat-val">${sa.explicitPct}% vs ${sb.explicitPct}%</div></div>
+          <div class="stat"><div class="stat-label">Shared Tracks</div><div class="stat-val">${sharedTracks.length}</div></div>
+        `;
+
+        document.getElementById("sharedArtistsBox").innerHTML = sharedArtists.length
+          ? sharedArtists.map((name, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${name}</span></div>`).join("")
+          : `<div class="muted">No overlapping artists found.</div>`;
+
+        document.getElementById("sharedTracksBox").innerHTML = sharedTracks.length
+          ? sharedTracks.map((t, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${t.title} <span class="muted">— ${t.artist}</span></span></div>`).join("")
+          : `<div class="muted">No exact overlapping tracks found.</div>`;
       } catch (err) {
         msg.className = "msg error";
         msg.textContent = err.message;
