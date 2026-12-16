@@ -6,8 +6,8 @@ from spotipy.oauth2 import SpotifyClientCredentials
 
 app = Flask(__name__)
 
-CLIENT_ID = os.environ.get("b6305e3f81c5498eaa7312056b90bb5d")
-CLIENT_SECRET = os.environ.get("cb735eb677e44e028aa172b0179d8cc9")
+CLIENT_ID = os.environ.get("SPOTIPY_CLIENT_ID")
+CLIENT_SECRET = os.environ.get("SPOTIPY_CLIENT_SECRET")
 
 
 def extract_playlist_id(raw_url: str):
