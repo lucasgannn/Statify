@@ -485,4 +485,4 @@ def save_playlist():
                     uris.append(uri)
 
         if not uris:
-            return jsonify({"error":
+            return jsonify({"error": "Failed to save playlist to Spotify."}), 500
