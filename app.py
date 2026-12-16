@@ -482,7 +482,4 @@ def save_playlist():
                 uri = items[0].get("uri")
                 if uri and uri not in seen_uris:
                     seen_uris.add(uri)
-                    uris.append(uri)
-
-        if not uris:
-            return jsonify({"error": "Failed to save playlist to Spotify."}), 500
+                    uris.append(
