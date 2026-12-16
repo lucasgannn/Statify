@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import re
 import urllib.error
 import urllib.parse
@@ -123,7 +124,7 @@ def fetch_playlist_data(playlist_id: str) -> dict:
     }
 
 
-def extract_top_artists(tracks: list[dict], limit: int = 3) -> list[str]:
+def extract_top_artists(tracks: list[dict], limit: int = 4) -> list[str]:
     counts = {}
     for t in tracks:
         for part in (t.get("artist") or "").split(","):
@@ -132,6 +133,17 @@ def extract_top_artists(tracks: list[dict], limit: int = 3) -> list[str]:
                 counts[name] = counts.get(name, 0) + 1
     ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
     return [name for name, _ in ranked[:limit]]
+
+
+def build_excluded_set(tracks: list[dict] | None) -> set[str]:
+    excluded = set()
+    for t in tracks or []:
+        title_l = (t.get("title") or "").strip().lower()
+        artist_l = (t.get("artist") or "").strip().lower()
+        if title_l:
+            excluded.add(f"{title_l}||{artist_l}")
+            excluded.add(title_l)
+    return excluded
 
 
 def enrich_track_metadata(title: str, artist: str) -> tuple[int, bool]:
@@ -151,41 +163,64 @@ def enrich_track_metadata(title: str, artist: str) -> tuple[int, bool]:
     return 210, False
 
 
-def discover_outside_single_tracks(pl: dict, mood_query: str = "", max_extra: int = 20) -> list[dict]:
-    existing_keys = set()
+def discover_outside_single_tracks(
+    pl: dict,
+    mood_query: str = "",
+    max_extra: int = 24,
+    excluded: set[str] | None = None,
+    roll: int = 0,
+) -> list[dict]:
+    blocked = set(excluded or set())
     for t in pl.get("tracks", []):
         title_l = (t.get("title") or "").strip().lower()
         artist_l = (t.get("artist") or "").strip().lower()
         if title_l:
-            existing_keys.add(f"{title_l}||{artist_l}")
-            existing_keys.add(title_l)
+            blocked.add(f"{title_l}||{artist_l}")
+            blocked.add(title_l)
 
-    top_artists = extract_top_artists(pl.get("tracks", []), limit=2)
+    top_artists = extract_top_artists(pl.get("tracks", []), limit=5)
     clean_mood = (mood_query or "").strip()
 
-    queries = []
+    seed_queries = []
     if clean_mood:
-        queries.append(f"{clean_mood} {pl.get('title', '')}".strip())
-        queries.append(f"{clean_mood} indie alternative")
+        seed_queries.extend([
+            f"{clean_mood} {pl.get('title', '')}".strip(),
+            f"{clean_mood} alternative indie",
+            f"{clean_mood} remix edit",
+            f"{clean_mood} electronic deep",
+            f"{clean_mood} dance groove",
+        ])
         for a in top_artists:
-            queries.append(f"{a} {clean_mood}".strip())
+            seed_queries.append(f"{a} {clean_mood}".strip())
     else:
         for a in top_artists:
-            queries.append(f"{a} similar")
-        queries.append(pl.get("title", "indie alternative"))
+            seed_queries.append(f"{a} similar")
+        seed_queries.extend([
+            pl.get("title", "indie alternative"),
+            "alternative indie vibe",
+            "late night electronic indie",
+        ])
+
+    if seed_queries and roll:
+        shift = roll % len(seed_queries)
+        seed_queries = seed_queries[shift:] + seed_queries[:shift]
 
     discovered = []
     seen = set()
 
-    for q in queries[:5]:
+    for q in seed_queries[:6]:
         encoded = urllib.parse.quote(q)
-        url = f"https://itunes.apple.com/search?term={encoded}&media=music&entity=song&limit=15"
+        url = f"https://itunes.apple.com/search?term={encoded}&media=music&entity=song&limit=25"
         try:
             payload = fetch_json(url, timeout=10)
         except Exception:
             continue
 
-        for item in payload.get("results", []):
+        items = list(payload.get("results", []))
+        if roll:
+            random.Random(roll * 97 + len(q)).shuffle(items)
+
+        for item in items:
             title = (item.get("trackName") or "").strip()
             artist = (item.get("artistName") or "").strip()
             if not title or not artist:
@@ -196,7 +231,7 @@ def discover_outside_single_tracks(pl: dict, mood_query: str = "", max_extra: in
                 continue
 
             full_key = f"{lower_title}||{artist.lower()}"
-            if full_key in existing_keys or lower_title in existing_keys or full_key in seen:
+            if full_key in blocked or lower_title in blocked or full_key in seen:
                 continue
 
             seen.add(full_key)
@@ -218,27 +253,53 @@ def discover_outside_single_tracks(pl: dict, mood_query: str = "", max_extra: in
     return discovered
 
 
-def get_ai_single_vibe_tracks(pl: dict, mood_query: str = "", count: int = 8) -> list[dict]:
+def get_ai_single_vibe_tracks(
+    pl: dict,
+    mood_query: str = "",
+    count: int = 8,
+    excluded: set[str] | None = None,
+    roll: int = 0,
+) -> list[dict]:
     api_key = os.environ.get("GEMINI_API_KEY")
-    fallback = discover_outside_single_tracks(pl, mood_query=mood_query, max_extra=max(count * 2, 16))
+    fallback = discover_outside_single_tracks(
+        pl,
+        mood_query=mood_query,
+        max_extra=max(count * 3, 24),
+        excluded=excluded,
+        roll=roll,
+    )
 
     if not api_key or genai is None or types is None:
         return fallback[:count]
 
-    existing_titles = {
-        (t.get("title") or "").strip().lower()
-        for t in pl.get("tracks", [])
-    }
-    sample_tracks = [f"{t['title']} — {t['artist']}" for t in pl.get("tracks", [])[:16]]
+    blocked = set(excluded or set())
+    for t in pl.get("tracks", []):
+        title_l = (t.get("title") or "").strip().lower()
+        artist_l = (t.get("artist") or "").strip().lower()
+        if title_l:
+            blocked.add(f"{title_l}||{artist_l}")
+            blocked.add(title_l)
+
+    all_pl_tracks = [f"{t['title']} — {t['artist']}" for t in pl.get("tracks", [])]
+    if roll and all_pl_tracks:
+        shift = (roll * 7) % len(all_pl_tracks)
+        sampled = (all_pl_tracks[shift:] + all_pl_tracks[:shift])[:16]
+    else:
+        sampled = all_pl_tracks[:16]
+
+    avoid_sample = sorted(list(blocked))[:35]
     clean_mood = (mood_query or "matching mood").strip()
 
     prompt = f"""
-You are a music curator mixing a playlist with a requested vibe/mood and bringing in outside songs.
-Playlist Title: "{pl.get('title', 'Playlist')}"
-Sample tracks from the playlist: {sample_tracks}
-Requested Vibe / Mood to mix with this playlist: "{clean_mood}"
+You are a music curator mixing a playlist with a requested vibe/mood and bringing in FRESH outside songs.
+This is regeneration round #{roll + 1} because the user wants DIFFERENT songs than previous rounds.
 
-Suggest {count} real songs that are NOT already in the playlist, that fit the playlist's core sound AND match the requested "{clean_mood}" vibe/mood.
+Playlist Title: "{pl.get('title', 'Playlist')}"
+Sample tracks from the playlist: {sampled}
+Requested Vibe / Mood to mix with this playlist: "{clean_mood}"
+Do NOT repeat any of these already-used or excluded songs/keys: {avoid_sample}
+
+Suggest {count + 4} fresh real songs outside the playlist that fit its sound and match "{clean_mood}".
 """
 
     try:
@@ -270,10 +331,10 @@ Suggest {count} real songs that are NOT already in the playlist, that fit the pl
     for item in suggestions:
         title = (item.get("title") or "").strip()
         artist = (item.get("artist") or "").strip()
-        if not title or not artist or title.lower() in existing_titles:
+        if not title or not artist:
             continue
         key = f"{title.lower()}||{artist.lower()}"
-        if key in seen:
+        if key in blocked or title.lower() in blocked or key in seen:
             continue
         seen.add(key)
         sec, explicit = enrich_track_metadata(title, artist)
@@ -282,7 +343,7 @@ Suggest {count} real songs that are NOT already in the playlist, that fit the pl
             "artist": artist,
             "sec": sec,
             "explicit": explicit,
-            "source": f"AI: {clean_mood[:28]}",
+            "source": f"AI #{roll + 1}: {clean_mood[:24]}",
             "is_outside": True,
         })
         if len(results_out) >= count:
@@ -291,7 +352,7 @@ Suggest {count} real songs that are NOT already in the playlist, that fit the pl
     if len(results_out) < count:
         for fb in fallback:
             key = f"{fb['title'].lower()}||{fb['artist'].lower()}"
-            if key not in seen and fb["title"].lower() not in existing_titles:
+            if key not in seen and key not in blocked and fb["title"].lower() not in blocked:
                 seen.add(key)
                 results_out.append(fb)
                 if len(results_out) >= count:
@@ -304,41 +365,55 @@ def discover_outside_vibe_tracks(
     pl_a: dict,
     pl_b: dict,
     vibe_note: str = "",
-    max_extra: int = 30,
+    max_extra: int = 36,
+    excluded: set[str] | None = None,
+    roll: int = 0,
 ) -> list[dict]:
-    existing_keys = set()
+    blocked = set(excluded or set())
     for pl in (pl_a, pl_b):
         for t in pl.get("tracks", []):
             title_l = (t.get("title") or "").strip().lower()
             artist_l = (t.get("artist") or "").strip().lower()
             if title_l:
-                existing_keys.add(f"{title_l}||{artist_l}")
-                existing_keys.add(title_l)
+                blocked.add(f"{title_l}||{artist_l}")
+                blocked.add(title_l)
 
-    top_a = extract_top_artists(pl_a.get("tracks", []), limit=2)
-    top_b = extract_top_artists(pl_b.get("tracks", []), limit=2)
+    top_a = extract_top_artists(pl_a.get("tracks", []), limit=4)
+    top_b = extract_top_artists(pl_b.get("tracks", []), limit=4)
 
     queries = []
     if vibe_note.strip():
-        queries.append(vibe_note.strip())
+        queries.extend([
+            vibe_note.strip(),
+            f"{vibe_note.strip()} remix",
+            f"{vibe_note.strip()} indie",
+        ])
     for a in top_a:
         queries.append(f"{a} similar")
     for b in top_b:
         queries.append(f"{b} similar")
-    queries.extend(["indie rock alternative", "moody alternative"])
+    queries.extend(["indie rock alternative", "moody alternative", "electronic crossover"])
+
+    if queries and roll:
+        shift = roll % len(queries)
+        queries = queries[shift:] + queries[:shift]
 
     discovered = []
     seen_out = set()
 
-    for q in queries[:6]:
+    for q in queries[:7]:
         encoded = urllib.parse.quote(q)
-        url = f"https://itunes.apple.com/search?term={encoded}&media=music&entity=song&limit=15"
+        url = f"https://itunes.apple.com/search?term={encoded}&media=music&entity=song&limit=25"
         try:
             payload = fetch_json(url, timeout=10)
         except Exception:
             continue
 
-        for item in payload.get("results", []):
+        items = list(payload.get("results", []))
+        if roll:
+            random.Random(roll * 131 + len(q)).shuffle(items)
+
+        for item in items:
             title = (item.get("trackName") or "").strip()
             artist = (item.get("artistName") or "").strip()
             if not title or not artist:
@@ -349,7 +424,7 @@ def discover_outside_vibe_tracks(
                 continue
 
             full_key = f"{lower_title}||{artist.lower()}"
-            if full_key in existing_keys or lower_title in existing_keys or full_key in seen_out:
+            if full_key in blocked or lower_title in blocked or full_key in seen_out:
                 continue
 
             seen_out.add(full_key)
@@ -361,7 +436,7 @@ def discover_outside_vibe_tracks(
                 "artist": artist,
                 "sec": sec,
                 "explicit": is_explicit,
-                "source": f"Outside Vibe ({item.get('primaryGenreName') or q})",
+                "source": f"Outside Vibe #{roll + 1} ({item.get('primaryGenreName') or q})",
                 "is_outside": True,
             })
             if len(discovered) >= max_extra:
@@ -370,24 +445,47 @@ def discover_outside_vibe_tracks(
     return discovered
 
 
-def get_ai_cross_mix_tracks(pl_a: dict, pl_b: dict, vibe_note: str = "", count: int = 12) -> list[dict]:
+def get_ai_cross_mix_tracks(
+    pl_a: dict,
+    pl_b: dict,
+    vibe_note: str = "",
+    count: int = 12,
+    excluded: set[str] | None = None,
+    roll: int = 0,
+) -> list[dict]:
     api_key = os.environ.get("GEMINI_API_KEY")
-    fallback_tracks = discover_outside_vibe_tracks(pl_a, pl_b, vibe_note=vibe_note, max_extra=max(count * 2, 20))
+    fallback_tracks = discover_outside_vibe_tracks(
+        pl_a,
+        pl_b,
+        vibe_note=vibe_note,
+        max_extra=max(count * 3, 28),
+        excluded=excluded,
+        roll=roll,
+    )
 
     if not api_key or genai is None or types is None:
         return fallback_tracks[:count]
 
-    existing_titles = {
-        (t.get("title") or "").strip().lower()
-        for pl in (pl_a, pl_b)
-        for t in pl.get("tracks", [])
-    }
-    sample_a = [f"{t['title']} — {t['artist']}" for t in pl_a.get("tracks", [])[:15]]
-    sample_b = [f"{t['title']} — {t['artist']}" for t in pl_b.get("tracks", [])[:15]]
+    blocked = set(excluded or set())
+    for pl in (pl_a, pl_b):
+        for t in pl.get("tracks", []):
+            title_l = (t.get("title") or "").strip().lower()
+            artist_l = (t.get("artist") or "").strip().lower()
+            if title_l:
+                blocked.add(f"{title_l}||{artist_l}")
+                blocked.add(title_l)
+
+    list_a = [f"{t['title']} — {t['artist']}" for t in pl_a.get("tracks", [])]
+    list_b = [f"{t['title']} — {t['artist']}" for t in pl_b.get("tracks", [])]
+    shift_a = (roll * 5) % len(list_a) if list_a else 0
+    shift_b = (roll * 5) % len(list_b) if list_b else 0
+    sample_a = (list_a[shift_a:] + list_a[:shift_a])[:15]
+    sample_b = (list_b[shift_b:] + list_b[:shift_b])[:15]
+    avoid_sample = sorted(list(blocked))[:35]
 
     prompt = f"""
 You are a music curator building a cross-mixed playlist that blends two distinct vibes into one cohesive mood.
-Do NOT simply pick songs from Playlist A or Playlist B—suggest real songs OUTSIDE both playlists that bridge their vibes.
+This is regeneration round #{roll + 1}: give DIFFERENT outside songs than previous rounds.
 
 Playlist A: "{pl_a.get('title', 'Playlist A')}"
 Sample tracks from A: {sample_a}
@@ -396,7 +494,8 @@ Playlist B: "{pl_b.get('title', 'Playlist B')}"
 Sample tracks from B: {sample_b}
 
 Extra vibe guidance from user: "{vibe_note or 'None'}"
-Return {count} cross-mixed songs that fit the combined vibe.
+Do NOT include any of these already-used or excluded songs/keys: {avoid_sample}
+Return {count + 4} fresh cross-mixed songs outside both playlists.
 """
 
     try:
@@ -429,10 +528,10 @@ Return {count} cross-mixed songs that fit the combined vibe.
     for item in suggestions:
         title = (item.get("title") or "").strip()
         artist = (item.get("artist") or "").strip()
-        if not title or not artist or title.lower() in existing_titles:
+        if not title or not artist:
             continue
         key = f"{title.lower()}||{artist.lower()}"
-        if key in seen:
+        if key in blocked or title.lower() in blocked or key in seen:
             continue
         seen.add(key)
         sec, explicit = enrich_track_metadata(title, artist)
@@ -442,7 +541,7 @@ Return {count} cross-mixed songs that fit the combined vibe.
             "artist": artist,
             "sec": sec,
             "explicit": explicit,
-            "source": f"AI Vibe: {reason[:36]}",
+            "source": f"AI #{roll + 1}: {reason[:30]}",
             "is_outside": True,
         })
         if len(enriched) >= count:
@@ -451,7 +550,7 @@ Return {count} cross-mixed songs that fit the combined vibe.
     if len(enriched) < count:
         for fb in fallback_tracks:
             key = f"{fb['title'].lower()}||{fb['artist'].lower()}"
-            if key not in seen and fb["title"].lower() not in existing_titles:
+            if key not in seen and key not in blocked and fb["title"].lower() not in blocked:
                 seen.add(key)
                 enriched.append(fb)
                 if len(enriched) >= count:
@@ -543,6 +642,8 @@ def single_vibe_mix():
     playlist_id = extract_playlist_id(data.get("url", ""))
     mood_query = (data.get("mood") or "").strip()
     limit = max(4, min(30, int(data.get("limit", 12) or 12)))
+    roll = max(0, int(data.get("roll", 0) or 0))
+    excluded = build_excluded_set(data.get("exclude_tracks") or [])
 
     if not playlist_id:
         return jsonify({"error": "Please paste a valid Spotify playlist link."}), 400
@@ -552,7 +653,13 @@ def single_vibe_mix():
         outside_count = max(3, limit // 2)
         inside_count = max(1, limit - outside_count)
 
-        outside_tracks = get_ai_single_vibe_tracks(pl, mood_query=mood_query, count=outside_count)
+        outside_tracks = get_ai_single_vibe_tracks(
+            pl,
+            mood_query=mood_query,
+            count=outside_count,
+            excluded=excluded,
+            roll=roll,
+        )
 
         pool = list(pl.get("tracks", []))
         if mood_query:
@@ -564,11 +671,19 @@ def single_vibe_mix():
             if matched:
                 pool = matched
 
+        fresh_pool = [
+            t for t in pool
+            if f"{(t.get('title') or '').lower()}||{(t.get('artist') or '').lower()}" not in excluded
+            and (t.get("title") or "").lower() not in excluded
+        ] or pool
+
         inside_picks = []
-        if pool:
-            step = len(pool) / min(inside_count, len(pool))
-            for i in range(min(inside_count, len(pool))):
-                item = dict(pool[int(i * step)])
+        if fresh_pool:
+            offset = (roll * 3) % len(fresh_pool)
+            rotated = fresh_pool[offset:] + fresh_pool[:offset]
+            step = len(rotated) / min(inside_count, len(rotated))
+            for i in range(min(inside_count, len(rotated))):
+                item = dict(rotated[int(i * step)])
                 item["source"] = f"Playlist ({pl['title']})"
                 inside_picks.append(item)
 
@@ -616,7 +731,9 @@ def blend():
     id_a = extract_playlist_id(data.get("url_a", ""))
     id_b = extract_playlist_id(data.get("url_b", ""))
     vibe_note = (data.get("vibe_note") or "").strip()
-    count = max(6, min(24, int(data.get("count", 12) or 12)))
+    count = max(6, min(28, int(data.get("count", 12) or 12)))
+    roll = max(0, int(data.get("roll", 0) or 0))
+    excluded = build_excluded_set(data.get("exclude_tracks") or [])
 
     if not id_a or not id_b:
         return jsonify({"error": "Please paste two valid Spotify playlist links first."}), 400
@@ -624,8 +741,22 @@ def blend():
     try:
         pl_a = fetch_playlist_data(id_a)
         pl_b = fetch_playlist_data(id_b)
-        extra_tracks = discover_outside_vibe_tracks(pl_a, pl_b, vibe_note=vibe_note, max_extra=30)
-        ai_tracks = get_ai_cross_mix_tracks(pl_a, pl_b, vibe_note=vibe_note, count=count)
+        extra_tracks = discover_outside_vibe_tracks(
+            pl_a,
+            pl_b,
+            vibe_note=vibe_note,
+            max_extra=36,
+            excluded=excluded,
+            roll=roll,
+        )
+        ai_tracks = get_ai_cross_mix_tracks(
+            pl_a,
+            pl_b,
+            vibe_note=vibe_note,
+            count=count,
+            excluded=excluded,
+            roll=roll,
+        )
 
         return jsonify({
             "playlist_a": pl_a,
