@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Statify — Spotify Playlist Analyzer &amp; Comparator</title>
+  <title>Statify — Spotify Playlist Analyzer & Comparator</title>
   <style>
     :root {
       --bg: #121212;
@@ -33,9 +33,9 @@
     }
     .wrap {
       width: 100%;
-      max-width: 880px;
+      max-width: 900px;
       margin: 0 auto;
-      padding: 36px 20px 76px;
+      padding: 36px 20px 84px;
     }
     .hero {
       text-align: center;
@@ -150,6 +150,10 @@
       background: #333; color: var(--muted); padding: 1px 5px;
       border-radius: 3px; margin-left: 6px; vertical-align: middle;
     }
+    .pill-tag {
+      font-size: 0.72rem; color: var(--green); background: rgba(29, 185, 84, 0.12);
+      border: 1px solid rgba(29, 185, 84, 0.35); border-radius: 999px; padding: 2px 8px;
+    }
     .muted { color: var(--muted); font-size: 0.85rem; }
     .hidden { display: none; }
   </style>
@@ -161,7 +165,7 @@
         <span class="dot"></span>
         <h1>Statify</h1>
       </div>
-      <p class="sub">Analyze any public playlist for deep track stats, top artists, and vibe mixes—or compare two playlists head-to-head.</p>
+      <p class="sub">Analyze any public playlist for deep track stats, top artists, and vibe mixes—or compare two playlists and blend their vibes.</p>
 
       <div class="mode-switch">
         <button type="button" id="modeSingle" class="active">Single Playlist</button>
@@ -207,14 +211,14 @@
 
       <div class="panel" style="margin-top: 14px;">
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-          <h3 class="panel-title" style="margin: 0;">Vibe &amp; Remix Mix Generator</h3>
+          <h3 class="panel-title" style="margin: 0;">Vibe & Remix Mix Generator</h3>
           <button type="button" id="copyGenBtn">Copy Mix</button>
         </div>
         <div class="gen-controls">
           <select id="vibeSelect">
             <option value="balanced">Balanced Mix</option>
-            <option value="quick">Quick Hits (&lt; 2:30)</option>
-            <option value="extended">Extended / Slow Burns (&gt; 4:00)</option>
+            <option value="quick">Quick Hits (< 2:30)</option>
+            <option value="extended">Extended / Slow Burns (> 4:00)</option>
             <option value="clean">Clean Only</option>
             <option value="top-artists">Heavy Rotation (Top Artists)</option>
           </select>
@@ -233,7 +237,7 @@
         <button type="button" data-view="all" class="active">All Tracks</button>
         <button type="button" data-view="longest">Longest First</button>
         <button type="button" data-view="clean">Clean Only</button>
-        <button type="button" data-view="quick">Quick (&lt; 3:00)</button>
+        <button type="button" data-view="quick">Quick (< 3:00)</button>
         <button type="button" id="copyBtn" style="margin-left: auto;">Copy Current List</button>
       </div>
 
@@ -258,6 +262,33 @@
           <div id="sharedTracksBox"></div>
         </div>
       </div>
+
+      <div class="panel" style="margin-top: 14px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+          <h3 class="panel-title" style="margin: 0;">Two-Vibe Playlist Builder</h3>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" id="copyBlendBtn">Copy Output</button>
+          </div>
+        </div>
+        <p class="muted" style="margin: 6px 0 10px;">
+          <strong>Mixed Vibe Blend</strong> curates a balanced cross-vibe mix from A, B, and matching public tracks. <strong>Mega Two-Vibe + Extras</strong> builds one big playlist combining A + B plus extra vibe-matched tracks.
+        </p>
+        <div class="gen-controls">
+          <select id="blendMode">
+            <option value="mixed-vibe">Mixed Vibe Blend (Curated Cross-Vibe)</option>
+            <option value="mega-plus-extras">Mega Two-Vibe + Extra Songs</option>
+          </select>
+          <input id="blendVibeInput" class="gen-input" type="text" placeholder="Optional extra vibe keyword (e.g. late night, chill, hype)..." />
+          <select id="blendSize">
+            <option value="16">16 tracks (Mixed)</option>
+            <option value="24" selected>24 tracks (Mixed)</option>
+            <option value="36">36 tracks (Mixed)</option>
+          </select>
+          <button type="button" class="primary" id="buildBlendBtn">Build Playlist</button>
+        </div>
+        <div id="blendStatus" class="muted" style="margin-top: 10px;"></div>
+        <div id="blendList" style="margin-top: 8px;"></div>
+      </div>
     </section>
   </div>
 
@@ -266,6 +297,7 @@
     let currentView = "all";
     let visibleTracks = [];
     let generatedMix = [];
+    let generatedBlend = [];
 
     function fmt(sec) {
       const s = Math.max(0, Math.round(sec));
@@ -333,7 +365,7 @@
       }).join("");
     }
 
-    function renderTrackRows(targetId, tracks, emptyText) {
+    function renderTrackRows(targetId, tracks, emptyText, showSource = false) {
       const el = document.getElementById(targetId);
       el.innerHTML = tracks.length
         ? tracks.map((t, i) => `
@@ -343,6 +375,7 @@
                 <strong>${t.title}</strong>
                 ${t.explicit ? '<span class="badge">E</span>' : ""}
                 <span class="muted"> — ${t.artist}</span>
+                ${showSource && t.source ? `<span class="pill-tag" style="margin-left: 8px;">${t.source}</span>` : ""}
               </div>
               <div class="muted" style="font-variant-numeric: tabular-nums;">${fmt(t.sec)}</div>
             </div>`).join("")
@@ -382,6 +415,119 @@
 
       generatedMix = picked;
       renderTrackRows("genList", generatedMix, "No tracks matched that vibe filter.");
+    }
+
+    function scoreTrackToTarget(track, targetAvgSec, targetExplicitRatio, keyword) {
+      const durDiff = Math.abs((track.sec || 0) - targetAvgSec);
+      const durScore = Math.max(0, 100 - durDiff / 2);
+      const expScore = Math.abs((track.explicit ? 1 : 0) - targetExplicitRatio) < 0.5 ? 15 : 0;
+      const kw = (keyword || "").toLowerCase();
+      const kwScore = kw && (`${track.title} ${track.artist}`).toLowerCase().includes(kw) ? 35 : 0;
+      return durScore + expScore + kwScore;
+    }
+
+    async function buildTwoVibePlaylist() {
+      const mode = document.getElementById("blendMode").value;
+      const vibeNote = document.getElementById("blendVibeInput").value.trim();
+      const targetSize = parseInt(document.getElementById("blendSize").value, 10) || 24;
+      const statusEl = document.getElementById("blendStatus");
+      const btn = document.getElementById("buildBlendBtn");
+
+      btn.disabled = true;
+      statusEl.textContent = "Blending vibes from both playlists and discovering matching tracks...";
+
+      try {
+        const res = await fetch("/api/blend", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url_a: document.getElementById("urlA").value,
+            url_b: document.getElementById("urlB").value,
+            vibe_note: vibeNote,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not generate vibe playlist.");
+
+        const a = data.playlist_a;
+        const b = data.playlist_b;
+        const extras = data.extra_tracks || [];
+        const sa = summarizeTracks(a.tracks);
+        const sb = summarizeTracks(b.tracks);
+
+        const blendedAvgSec = (sa.avgSec + sb.avgSec) / 2 || 210;
+        const blendedExplicitRatio =
+          ((parseFloat(sa.explicitPct) || 0) + (parseFloat(sb.explicitPct) || 0)) / 200;
+
+        const tagA = a.tracks.map((t) => ({ ...t, source: `Playlist A (${a.title})` }));
+        const tagB = b.tracks.map((t) => ({ ...t, source: `Playlist B (${b.title})` }));
+
+        if (mode === "mega-plus-extras") {
+          // Interleave A, B, and extra vibe-matched tracks into one big playlist
+          const combined = [];
+          const maxLen = Math.max(tagA.length, tagB.length, extras.length);
+          const seen = new Set();
+          for (let i = 0; i < maxLen; i++) {
+            for (const bucket of [tagA, tagB, extras]) {
+              if (i < bucket.length) {
+                const item = bucket[i];
+                const key = `${item.title.toLowerCase()}||${item.artist.toLowerCase()}`;
+                if (!seen.has(key)) {
+                  seen.add(key);
+                  combined.push(item);
+                }
+              }
+            }
+          }
+          generatedBlend = combined;
+          statusEl.textContent = `Built Mega Two-Vibe + Extras playlist: ${generatedBlend.length} tracks (${extras.length} discovered tracks woven in).`;
+        } else {
+          // Mixed Vibe Blend: curated cross-vibe mix using A, B, and vibe-scored external tracks
+          const scoredExtras = [...extras]
+            .map((t) => ({ ...t, _score: scoreTrackToTarget(t, blendedAvgSec, blendedExplicitRatio, vibeNote) }))
+            .sort((x, y) => y._score - x._score);
+
+          const third = Math.max(4, Math.floor(targetSize / 3));
+          const pickEvenly = (arr, n) => {
+            if (!arr.length) return [];
+            const step = arr.length / Math.min(n, arr.length);
+            const out = [];
+            for (let i = 0; i < Math.min(n, arr.length); i++) {
+              out.push(arr[Math.floor(i * step)]);
+            }
+            return out;
+          };
+
+          const partA = pickEvenly(tagA, third);
+          const partB = pickEvenly(tagB, third);
+          const partExtra = scoredExtras.slice(0, Math.max(4, targetSize - partA.length - partB.length));
+
+          const mixed = [];
+          const seen = new Set();
+          const maxPick = Math.max(partA.length, partB.length, partExtra.length);
+          for (let i = 0; i < maxPick && mixed.length < targetSize; i++) {
+            for (const group of [partA, partExtra, partB]) {
+              if (i < group.length && mixed.length < targetSize) {
+                const item = group[i];
+                const key = `${item.title.toLowerCase()}||${item.artist.toLowerCase()}`;
+                if (!seen.has(key)) {
+                  seen.add(key);
+                  mixed.push(item);
+                }
+              }
+            }
+          }
+
+          generatedBlend = mixed;
+          statusEl.textContent = `Built Mixed Vibe Blend: ${generatedBlend.length} tracks tuned to avg length ${fmt(blendedAvgSec)} & ${Math.round(blendedExplicitRatio * 100)}% explicit vibe.`;
+        }
+
+        renderTrackRows("blendList", generatedBlend, "No tracks could be blended.", true);
+      } catch (err) {
+        statusEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     function renderView() {
@@ -517,6 +663,10 @@
         document.getElementById("sharedTracksBox").innerHTML = sharedTracks.length
           ? sharedTracks.map((t, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${t.title} <span class="muted">— ${t.artist}</span></span></div>`).join("")
           : `<div class="muted">No exact overlapping tracks found.</div>`;
+
+        generatedBlend = [];
+        document.getElementById("blendStatus").textContent = "";
+        document.getElementById("blendList").innerHTML = "";
       } catch (err) {
         msg.className = "msg error";
         msg.textContent = err.message;
@@ -525,6 +675,7 @@
       }
     });
 
+    document.getElementById("buildBlendBtn").addEventListener("click", buildTwoVibePlaylist);
     document.getElementById("genBtn").addEventListener("click", generateMix);
 
     document.querySelectorAll("[data-view]").forEach((btn) => {
@@ -550,6 +701,9 @@
     );
     document.getElementById("copyGenBtn").addEventListener("click", () =>
       copyTracks(generatedMix, "copyGenBtn", "Copy Mix")
+    );
+    document.getElementById("copyBlendBtn").addEventListener("click", () =>
+      copyTracks(generatedBlend, "copyBlendBtn", "Copy Output")
     );
   </script>
 </body>
