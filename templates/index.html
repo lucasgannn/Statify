@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Statify — Spotify Playlist Analyzer</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+      background: #fafafa;
+      color: #111;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; padding: 48px 20px 80px; }
+    h1 { font-size: 1.6rem; margin: 0 0 6px; letter-spacing: -0.02em; }
+    .sub { color: #666; margin: 0 0 22px; font-size: 0.95rem; }
+    .bar {
+      display: flex; gap: 10px; background: #fff;
+      border: 1px solid #e5e5e5; border-radius: 12px; padding: 8px;
+    }
+    input { flex: 1; border: none; outline: none; font: inherit; padding: 8px 10px; }
+    button {
+      font: inherit; font-size: 0.9rem; font-weight: 500;
+      border: 1px solid #e5e5e5; background: #fff; color: #111;
+      border-radius: 8px; padding: 9px 14px; cursor: pointer;
+    }
+    button.primary { background: #111; color: #fff; border-color: #111; }
+    button.active { background: #111; color: #fff; border-color: #111; }
+    .msg { margin-top: 12px; color: #666; font-size: 0.88rem; }
+    .card {
+      margin-top: 20px; background: #fff; border: 1px solid #e5e5e5;
+      border-radius: 12px; padding: 20px;
+    }
+    .stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px; margin-top: 14px;
+    }
+    .stat { border: 1px solid #e5e5e5; border-radius: 10px; padding: 12px; }
+    .stat-label { font-size: 0.78rem; color: #666; }
+    .stat-val { font-size: 1.1rem; font-weight: 600; margin-top: 2px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+    .row {
+      display: flex; justify-content: space-between; gap: 12px;
+      padding: 10px 0; border-bottom: 1px solid #eee; font-size: 0.92rem;
+    }
+    .row:last-child { border-bottom: none; }
+    .muted { color: #666; font-size: 0.83rem; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Statify</h1>
+    <p class="sub">Paste any public Spotify playlist link to analyze it immediately, then explore filtered views.</p>
+
+    <form class="bar" id="form">
+      <input id="urlInput" type="text" placeholder="https://open.spotify.com/playlist/..." required />
+      <button type="submit" class="primary" id="analyzeBtn">Analyze</button>
+    </form>
+    <div class="msg" id="msg"></div>
+
+    <section class="card hidden" id="results">
+      <h2 id="plTitle" style="margin: 0; font-size: 1.25rem;"></h2>
+      <div class="muted" id="plMeta"></div>
+      <div class="stats" id="statsGrid"></div>
+
+      <div class="tabs" id="tabs">
+        <button type="button" data-view="all" class="active">All Tracks</button>
+        <button type="button" data-view="longest">Longest Songs First</button>
+        <button type="button" data-view="clean">Clean Tracks Only</button>
+        <button type="button" data-view="quick">Quick Tracks (&lt; 3:00)</button>
+        <button type="button" id="copyBtn">Copy Current List</button>
+      </div>
+
+      <div id="list" style="margin-top: 14px;"></div>
+    </section>
+  </div>
+
+  <script>
+    let currentPlaylist = null;
+    let currentView = "all";
+    let visibleTracks = [];
+
+    function fmt(sec) {
+      return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    }
+
+    function renderView() {
+      if (!currentPlaylist) return;
+      let tracks = [...currentPlaylist.tracks];
+
+      if (currentView === "longest") tracks.sort((a, b) => b.sec - a.sec);
+      if (currentView === "clean") tracks = tracks.filter((t) => !t.explicit);
+      if (currentView === "quick") tracks = tracks.filter((t) => t.sec < 180);
+
+      visibleTracks = tracks;
+      const listEl = document.getElementById("list");
+      listEl.innerHTML = tracks.length
+        ? tracks.map((t, i) => `
+            <div class="row">
+              <div><strong>${i + 1}. ${t.title}</strong> <span class="muted">— ${t.artist}${t.explicit ? " · Explicit" : ""}</span></div>
+              <div class="muted">${fmt(t.sec)}</div>
+            </div>`).join("")
+        : `<div class="muted" style="padding: 12px 0;">No tracks match this filter.</div>`;
+    }
+
+    document.getElementById("form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById("msg");
+      const btn = document.getElementById("analyzeBtn");
+      msg.textContent = "Fetching playlist from Spotify...";
+      btn.disabled = true;
+
+      try {
+        const res = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: document.getElementById("urlInput").value }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Something went wrong.");
+
+        currentPlaylist = data;
+        msg.textContent = "";
+        document.getElementById("results").classList.remove("hidden");
+        document.getElementById("plTitle").textContent = data.title;
+        document.getElementById("plMeta").textContent = `By ${data.owner} · ${data.followers.toLocaleString()} followers`;
+
+        const totalSec = data.tracks.reduce((s, t) => s + t.sec, 0);
+        const longest = [...data.tracks].sort((a, b) => b.sec - a.sec)[0];
+        const explicitCount = data.tracks.filter((t) => t.explicit).length;
+
+        document.getElementById("statsGrid").innerHTML = `
+          <div class="stat"><div class="stat-label">Total Tracks</div><div class="stat-val">${data.tracks.length}</div></div>
+          <div class="stat"><div class="stat-label">Total Runtime</div><div class="stat-val">${fmt(totalSec)}</div></div>
+          <div class="stat"><div class="stat-label">Longest Track</div><div class="stat-val">${longest ? fmt(longest.sec) : "0:00"}</div></div>
+          <div class="stat"><div class="stat-label">Explicit Tracks</div><div class="stat-val">${explicitCount}</div></div>
+        `;
+        renderView();
+      } catch (err) {
+        msg.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.querySelectorAll("[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-view]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentView = btn.getAttribute("data-view");
+        renderView();
+      });
+    });
+
+    document.getElementById("copyBtn").addEventListener("click", async () => {
+      const text = visibleTracks.map((t, i) => `${i + 1}. ${t.title} — ${t.artist} (${fmt(t.sec)})`).join("\n");
+      if (!text) return;
+      await navigator.clipboard.writeText(text);
+      const btn = document.getElementById("copyBtn");
+      btn.textContent = "Copied!";
+      setTimeout(() => (btn.textContent = "Copy Current List"), 1500);
+    });
+  </script>
+</body>
+</html>
