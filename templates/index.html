@@ -19,18 +19,42 @@
     body {
       margin: 0;
       min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
-      background: radial-gradient(circle at 50% -10%, rgba(29, 185, 84, 0.22), transparent 48%), var(--bg);
+      background: radial-gradient(circle at 50% 20%, rgba(29, 185, 84, 0.22), transparent 52%), var(--bg);
       color: var(--text);
     }
-    .wrap { max-width: 820px; margin: 0 auto; padding: 52px 20px 88px; }
-    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    body.has-results {
+      justify-content: flex-start;
+      padding-top: 24px;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 36px 20px 64px;
+    }
+    .hero {
+      text-align: center;
+      max-width: 600px;
+      margin: 0 auto;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
     .dot {
       width: 12px; height: 12px; border-radius: 50%;
       background: var(--green); box-shadow: 0 0 14px rgba(29, 185, 84, 0.7);
     }
-    h1 { font-size: 1.85rem; margin: 0; letter-spacing: -0.03em; font-weight: 800; }
-    .sub { color: var(--muted); margin: 0 0 26px; font-size: 0.96rem; line-height: 1.5; }
+    h1 { font-size: 1.95rem; margin: 0; letter-spacing: -0.03em; font-weight: 800; }
+    .sub { color: var(--muted); margin: 0 auto 24px; font-size: 0.96rem; line-height: 1.5; }
     .bar {
       display: flex; gap: 10px; background: var(--surface);
       border: 1px solid var(--border); border-radius: 999px; padding: 7px 8px 7px 18px;
@@ -40,6 +64,7 @@
     input {
       flex: 1; border: none; outline: none; font: inherit;
       background: transparent; color: var(--text); font-size: 0.95rem;
+      min-width: 0;
     }
     input::placeholder { color: #727272; }
     button {
@@ -58,7 +83,7 @@
     button.active {
       background: var(--green); color: #000000; border-color: var(--green); font-weight: 700;
     }
-    .msg { margin-top: 14px; color: var(--muted); font-size: 0.9rem; padding-left: 8px; }
+    .msg { margin-top: 14px; color: var(--muted); font-size: 0.9rem; text-align: center; }
     .msg.error { color: #f87171; }
     .card {
       margin-top: 24px; background: var(--surface); border: 1px solid var(--border);
@@ -95,17 +120,19 @@
 </head>
 <body>
   <div class="wrap">
-    <div class="brand">
-      <span class="dot"></span>
-      <h1>Statify</h1>
-    </div>
-    <p class="sub">Paste any public Spotify playlist link to inspect runtime stats, explicit ratios, and filtered tracklists.</p>
+    <div class="hero">
+      <div class="brand">
+        <span class="dot"></span>
+        <h1>Statify</h1>
+      </div>
+      <p class="sub">Paste any public Spotify playlist link to inspect runtime stats, explicit ratios, and filtered tracklists.</p>
 
-    <form class="bar" id="form">
-      <input id="urlInput" type="text" placeholder="https://open.spotify.com/playlist/..." required />
-      <button type="submit" class="primary" id="analyzeBtn">Analyze</button>
-    </form>
-    <div class="msg" id="msg"></div>
+      <form class="bar" id="form">
+        <input id="urlInput" type="text" placeholder="https://open.spotify.com/playlist/..." required />
+        <button type="submit" class="primary" id="analyzeBtn">Analyze</button>
+      </form>
+      <div class="msg" id="msg"></div>
+    </div>
 
     <section class="card hidden" id="results">
       <div class="pl-header">
@@ -179,9 +206,10 @@
 
         currentPlaylist = data;
         msg.textContent = "";
+        document.body.classList.add("has-results");
         document.getElementById("results").classList.remove("hidden");
         document.getElementById("plTitle").textContent = data.title;
-        document.getElementById("plMeta").textContent = `By ${data.owner} · ${data.followers.toLocaleString()} followers`;
+        document.getElementById("plMeta").textContent = `By ${data.owner}`;
 
         const totalSec = data.tracks.reduce((s, t) => s + t.sec, 0);
         const longest = [...data.tracks].sort((a, b) => b.sec - a.sec)[0];
