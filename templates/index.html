@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Statify — Spotify Playlist Analyzer & Comparator</title>
+  <title>Statify — Spotify Playlist Analyzer &amp; Comparator</title>
   <style>
     :root {
       --bg: #121212;
@@ -54,7 +54,26 @@
       background: var(--green); box-shadow: 0 0 14px rgba(29, 185, 84, 0.7);
     }
     h1 { font-size: 1.95rem; margin: 0; letter-spacing: -0.03em; font-weight: 800; }
-    .sub { color: var(--muted); margin: 0 auto 18px; font-size: 0.96rem; line-height: 1.5; }
+    .sub { color: var(--muted); margin: 0 auto 14px; font-size: 0.96rem; line-height: 1.5; }
+    .auth-row {
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .connect-link {
+      display: inline-block;
+      background: var(--green);
+      color: #000000;
+      font-weight: 700;
+      font-size: 0.84rem;
+      text-decoration: none;
+      padding: 7px 15px;
+      border-radius: 999px;
+    }
+    .connect-link:hover { background: var(--green-hover); }
     .mode-switch {
       display: inline-flex; gap: 8px; margin-bottom: 18px;
       background: var(--surface); border: 1px solid var(--border);
@@ -167,6 +186,10 @@
       </div>
       <p class="sub">Analyze any public playlist for deep track stats, top artists, and vibe mixes—or compare two playlists and blend their vibes.</p>
 
+      <div class="auth-row" id="authBar">
+        <a href="/login" class="connect-link" id="loginLink">Connect Spotify</a>
+      </div>
+
       <div class="mode-switch">
         <button type="button" id="modeSingle" class="active">Single Playlist</button>
         <button type="button" id="modeCompare">Playlist vs. Playlist</button>
@@ -211,14 +234,17 @@
 
       <div class="panel" style="margin-top: 14px;">
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-          <h3 class="panel-title" style="margin: 0;">Vibe & Remix Mix Generator</h3>
-          <button type="button" id="copyGenBtn">Copy Mix</button>
+          <h3 class="panel-title" style="margin: 0;">Vibe &amp; Remix Mix Generator</h3>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" id="copyGenBtn">Copy Mix</button>
+            <button type="button" class="primary" id="saveMixBtn">Save to Spotify</button>
+          </div>
         </div>
         <div class="gen-controls">
           <select id="vibeSelect">
             <option value="balanced">Balanced Mix</option>
-            <option value="quick">Quick Hits (< 2:30)</option>
-            <option value="extended">Extended / Slow Burns (> 4:00)</option>
+            <option value="quick">Quick Hits (&lt; 2:30)</option>
+            <option value="extended">Extended / Slow Burns (&gt; 4:00)</option>
             <option value="clean">Clean Only</option>
             <option value="top-artists">Heavy Rotation (Top Artists)</option>
           </select>
@@ -237,7 +263,7 @@
         <button type="button" data-view="all" class="active">All Tracks</button>
         <button type="button" data-view="longest">Longest First</button>
         <button type="button" data-view="clean">Clean Only</button>
-        <button type="button" data-view="quick">Quick (< 3:00)</button>
+        <button type="button" data-view="quick">Quick (&lt; 3:00)</button>
         <button type="button" id="copyBtn" style="margin-left: auto;">Copy Current List</button>
       </div>
 
@@ -268,6 +294,7 @@
           <h3 class="panel-title" style="margin: 0;">Two-Vibe Playlist Builder</h3>
           <div style="display: flex; gap: 8px;">
             <button type="button" id="copyBlendBtn">Copy Output</button>
+            <button type="button" class="primary" id="saveBlendBtn">Save to Spotify</button>
           </div>
         </div>
         <p class="muted" style="margin: 6px 0 10px;">
@@ -463,7 +490,6 @@
         const tagB = b.tracks.map((t) => ({ ...t, source: `Playlist B (${b.title})` }));
 
         if (mode === "mega-plus-extras") {
-          // Interleave A, B, and extra vibe-matched tracks into one big playlist
           const combined = [];
           const maxLen = Math.max(tagA.length, tagB.length, extras.length);
           const seen = new Set();
@@ -482,7 +508,6 @@
           generatedBlend = combined;
           statusEl.textContent = `Built Mega Two-Vibe + Extras playlist: ${generatedBlend.length} tracks (${extras.length} discovered tracks woven in).`;
         } else {
-          // Mixed Vibe Blend: curated cross-vibe mix using A, B, and vibe-scored external tracks
           const scoredExtras = [...extras]
             .map((t) => ({ ...t, _score: scoreTrackToTarget(t, blendedAvgSec, blendedExplicitRatio, vibeNote) }))
             .sort((x, y) => y._score - x._score);
@@ -675,8 +700,50 @@
       }
     });
 
+    async function refreshAuthStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const st = await res.json();
+        const authBar = document.getElementById("authBar");
+        if (st.logged_in) {
+          authBar.innerHTML = `<span class="muted">Connected as <strong>${st.user_name}</strong> · </span><a href="/logout" style="color: var(--green); font-size: 0.84rem; text-decoration: none; font-weight: 600;">Log out</a>`;
+        }
+      } catch (_) {}
+    }
+
+    async function saveTracksToSpotify(tracks, defaultName, btnId) {
+      if (!tracks || !tracks.length) return;
+      const btn = document.getElementById(btnId);
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+      try {
+        const res = await fetch("/api/save-playlist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: defaultName, tracks }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not save playlist.");
+        btn.textContent = `Saved (${data.added_count} tracks)!`;
+        setTimeout(() => (btn.textContent = prev), 2500);
+      } catch (err) {
+        alert(err.message);
+        btn.textContent = prev;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     document.getElementById("buildBlendBtn").addEventListener("click", buildTwoVibePlaylist);
     document.getElementById("genBtn").addEventListener("click", generateMix);
+
+    document.getElementById("saveMixBtn").addEventListener("click", () =>
+      saveTracksToSpotify(generatedMix, `${currentPlaylist?.title || "Statify"} Mix`, "saveMixBtn")
+    );
+    document.getElementById("saveBlendBtn").addEventListener("click", () =>
+      saveTracksToSpotify(generatedBlend, "Statify Two-Vibe Blend", "saveBlendBtn")
+    );
 
     document.querySelectorAll("[data-view]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -705,6 +772,8 @@
     document.getElementById("copyBlendBtn").addEventListener("click", () =>
       copyTracks(generatedBlend, "copyBlendBtn", "Copy Output")
     );
+
+    refreshAuthStatus();
   </script>
 </body>
 </html>
