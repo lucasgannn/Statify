@@ -134,22 +134,170 @@ def extract_top_artists(tracks: list[dict], limit: int = 3) -> list[str]:
     return [name for name, _ in ranked[:limit]]
 
 
-def infer_vibe_tags(pl_a: dict, pl_b: dict, vibe_note: str) -> list[str]:
-    text = f"{pl_a.get('title', '')} {pl_b.get('title', '')} {vibe_note}".lower()
-    tags = []
+def enrich_track_metadata(title: str, artist: str) -> tuple[int, bool]:
+    try:
+        q = urllib.parse.quote(f"{title} {artist}")
+        data = fetch_json(
+            f"https://itunes.apple.com/search?term={q}&media=music&entity=song&limit=1",
+            timeout=8,
+        )
+        results = data.get("results", [])
+        if results:
+            sec = int((results[0].get("trackTimeMillis", 210000) or 210000) // 1000)
+            explicit = (results[0].get("trackExplicitness") or "").lower() == "explicit"
+            return sec, explicit
+    except Exception:
+        pass
+    return 210, False
 
-    if any(w in text for w in ["sad", "woe", "cry", "melancholy", "slow", "night", "dark", "lonely"]):
-        tags.extend(["indie melancholic", "dream pop alt"])
-    if any(w in text for w in ["rock", "grunge", "dad", "classic", "alt", "punk", "90s", "2000s"]):
-        tags.extend(["alternative rock", "90s grunge"])
-    if any(w in text for w in ["chill", "lo-fi", "lofi", "calm", "soft", "ambient"]):
-        tags.extend(["chill indie", "acoustic mood"])
-    if any(w in text for w in ["hype", "gym", "party", "upbeat", "fast", "club"]):
-        tags.extend(["alt dance", "energetic indie"])
 
-    if not tags:
-        tags = ["indie rock alternative", "moody alternative"]
-    return tags[:3]
+def discover_outside_single_tracks(pl: dict, mood_query: str = "", max_extra: int = 20) -> list[dict]:
+    existing_keys = set()
+    for t in pl.get("tracks", []):
+        title_l = (t.get("title") or "").strip().lower()
+        artist_l = (t.get("artist") or "").strip().lower()
+        if title_l:
+            existing_keys.add(f"{title_l}||{artist_l}")
+            existing_keys.add(title_l)
+
+    top_artists = extract_top_artists(pl.get("tracks", []), limit=2)
+    clean_mood = (mood_query or "").strip()
+
+    queries = []
+    if clean_mood:
+        queries.append(f"{clean_mood} {pl.get('title', '')}".strip())
+        queries.append(f"{clean_mood} indie alternative")
+        for a in top_artists:
+            queries.append(f"{a} {clean_mood}".strip())
+    else:
+        for a in top_artists:
+            queries.append(f"{a} similar")
+        queries.append(pl.get("title", "indie alternative"))
+
+    discovered = []
+    seen = set()
+
+    for q in queries[:5]:
+        encoded = urllib.parse.quote(q)
+        url = f"https://itunes.apple.com/search?term={encoded}&media=music&entity=song&limit=15"
+        try:
+            payload = fetch_json(url, timeout=10)
+        except Exception:
+            continue
+
+        for item in payload.get("results", []):
+            title = (item.get("trackName") or "").strip()
+            artist = (item.get("artistName") or "").strip()
+            if not title or not artist:
+                continue
+
+            lower_title = title.lower()
+            if any(bad in lower_title for bad in ["karaoke", "tribute", "instrumental version", "8-bit"]):
+                continue
+
+            full_key = f"{lower_title}||{artist.lower()}"
+            if full_key in existing_keys or lower_title in existing_keys or full_key in seen:
+                continue
+
+            seen.add(full_key)
+            sec = int((item.get("trackTimeMillis", 0) or 0) // 1000)
+            is_explicit = (item.get("trackExplicitness") or "").lower() == "explicit"
+            label = f"Outside ({clean_mood})" if clean_mood else f"Outside ({item.get('primaryGenreName') or 'Vibe'})"
+
+            discovered.append({
+                "title": title,
+                "artist": artist,
+                "sec": sec,
+                "explicit": is_explicit,
+                "source": label,
+                "is_outside": True,
+            })
+            if len(discovered) >= max_extra:
+                return discovered
+
+    return discovered
+
+
+def get_ai_single_vibe_tracks(pl: dict, mood_query: str = "", count: int = 8) -> list[dict]:
+    api_key = os.environ.get("GEMINI_API_KEY")
+    fallback = discover_outside_single_tracks(pl, mood_query=mood_query, max_extra=max(count * 2, 16))
+
+    if not api_key or genai is None or types is None:
+        return fallback[:count]
+
+    existing_titles = {
+        (t.get("title") or "").strip().lower()
+        for t in pl.get("tracks", [])
+    }
+    sample_tracks = [f"{t['title']} — {t['artist']}" for t in pl.get("tracks", [])[:16]]
+    clean_mood = (mood_query or "matching mood").strip()
+
+    prompt = f"""
+You are a music curator mixing a playlist with a requested vibe/mood and bringing in outside songs.
+Playlist Title: "{pl.get('title', 'Playlist')}"
+Sample tracks from the playlist: {sample_tracks}
+Requested Vibe / Mood to mix with this playlist: "{clean_mood}"
+
+Suggest {count} real songs that are NOT already in the playlist, that fit the playlist's core sound AND match the requested "{clean_mood}" vibe/mood.
+"""
+
+    try:
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema={
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "title": {"type": "STRING"},
+                            "artist": {"type": "STRING"},
+                        },
+                        "required": ["title", "artist"],
+                    },
+                },
+            ),
+        )
+        suggestions = json.loads(response.text or "[]")
+    except Exception:
+        return fallback[:count]
+
+    results_out = []
+    seen = set()
+    for item in suggestions:
+        title = (item.get("title") or "").strip()
+        artist = (item.get("artist") or "").strip()
+        if not title or not artist or title.lower() in existing_titles:
+            continue
+        key = f"{title.lower()}||{artist.lower()}"
+        if key in seen:
+            continue
+        seen.add(key)
+        sec, explicit = enrich_track_metadata(title, artist)
+        results_out.append({
+            "title": title,
+            "artist": artist,
+            "sec": sec,
+            "explicit": explicit,
+            "source": f"AI: {clean_mood[:28]}",
+            "is_outside": True,
+        })
+        if len(results_out) >= count:
+            break
+
+    if len(results_out) < count:
+        for fb in fallback:
+            key = f"{fb['title'].lower()}||{fb['artist'].lower()}"
+            if key not in seen and fb["title"].lower() not in existing_titles:
+                seen.add(key)
+                results_out.append(fb)
+                if len(results_out) >= count:
+                    break
+
+    return results_out
 
 
 def discover_outside_vibe_tracks(
@@ -169,7 +317,6 @@ def discover_outside_vibe_tracks(
 
     top_a = extract_top_artists(pl_a.get("tracks", []), limit=2)
     top_b = extract_top_artists(pl_b.get("tracks", []), limit=2)
-    vibe_tags = infer_vibe_tags(pl_a, pl_b, vibe_note)
 
     queries = []
     if vibe_note.strip():
@@ -178,8 +325,7 @@ def discover_outside_vibe_tracks(
         queries.append(f"{a} similar")
     for b in top_b:
         queries.append(f"{b} similar")
-    for tag in vibe_tags:
-        queries.append(tag)
+    queries.extend(["indie rock alternative", "moody alternative"])
 
     discovered = []
     seen_out = set()
@@ -222,23 +368,6 @@ def discover_outside_vibe_tracks(
                 return discovered
 
     return discovered
-
-
-def enrich_track_metadata(title: str, artist: str) -> tuple[int, bool]:
-    try:
-        q = urllib.parse.quote(f"{title} {artist}")
-        data = fetch_json(
-            f"https://itunes.apple.com/search?term={q}&media=music&entity=song&limit=1",
-            timeout=8,
-        )
-        results = data.get("results", [])
-        if results:
-            sec = int((results[0].get("trackTimeMillis", 210000) or 210000) // 1000)
-            explicit = (results[0].get("trackExplicitness") or "").lower() == "explicit"
-            return sec, explicit
-    except Exception:
-        pass
-    return 210, False
 
 
 def get_ai_cross_mix_tracks(pl_a: dict, pl_b: dict, vibe_note: str = "", count: int = 12) -> list[dict]:
@@ -406,6 +535,63 @@ def analyze():
         return jsonify(fetch_playlist_data(playlist_id))
     except Exception as e:
         return jsonify({"error": f"Could not fetch playlist: {e}"}), 500
+
+
+@app.route("/api/single-vibe-mix", methods=["POST"])
+def single_vibe_mix():
+    data = request.get_json() or {}
+    playlist_id = extract_playlist_id(data.get("url", ""))
+    mood_query = (data.get("mood") or "").strip()
+    limit = max(4, min(30, int(data.get("limit", 12) or 12)))
+
+    if not playlist_id:
+        return jsonify({"error": "Please paste a valid Spotify playlist link."}), 400
+
+    try:
+        pl = fetch_playlist_data(playlist_id)
+        outside_count = max(3, limit // 2)
+        inside_count = max(1, limit - outside_count)
+
+        outside_tracks = get_ai_single_vibe_tracks(pl, mood_query=mood_query, count=outside_count)
+
+        pool = list(pl.get("tracks", []))
+        if mood_query:
+            q_low = mood_query.lower()
+            matched = [
+                t for t in pool
+                if q_low in (t.get("title") or "").lower() or q_low in (t.get("artist") or "").lower()
+            ]
+            if matched:
+                pool = matched
+
+        inside_picks = []
+        if pool:
+            step = len(pool) / min(inside_count, len(pool))
+            for i in range(min(inside_count, len(pool))):
+                item = dict(pool[int(i * step)])
+                item["source"] = f"Playlist ({pl['title']})"
+                inside_picks.append(item)
+
+        blended = []
+        seen = set()
+        max_len = max(len(inside_picks), len(outside_tracks))
+        for i in range(max_len):
+            for bucket in (inside_picks, outside_tracks):
+                if i < len(bucket) and len(blended) < limit:
+                    t = bucket[i]
+                    key = f"{t['title'].lower()}||{t['artist'].lower()}"
+                    if key not in seen:
+                        seen.add(key)
+                        blended.append(t)
+
+        return jsonify({
+            "playlist_title": pl.get("title"),
+            "mood": mood_query,
+            "tracks": blended,
+            "outside_count": sum(1 for t in blended if t.get("is_outside")),
+        })
+    except Exception as e:
+        return jsonify({"error": f"Could not generate mood mix: {e}"}), 500
 
 
 @app.route("/api/compare", methods=["POST"])
