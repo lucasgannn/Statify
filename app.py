@@ -17,7 +17,7 @@ def extract_playlist_id(raw_url: str):
     return match.group(1) if match else None
 
 
-def get_follower_count(playlist_id: str) -> int:
+def get_owner_profile_followers(playlist_id: str) -> int:
     if not CLIENT_ID or not CLIENT_SECRET:
         return 0
     try:
@@ -26,8 +26,12 @@ def get_follower_count(playlist_id: str) -> int:
             client_secret=CLIENT_SECRET,
         )
         sp = spotipy.Spotify(auth_manager=auth_manager)
-        meta = sp.playlist(playlist_id, fields="followers.total")
-        return int(meta.get("followers", {}).get("total", 0))
+        meta = sp.playlist(playlist_id, fields="owner.id")
+        owner_id = meta.get("owner", {}).get("id")
+        if not owner_id:
+            return 0
+        user_profile = sp.user(owner_id)
+        return int(user_profile.get("followers", {}).get("total", 0))
     except Exception:
         return 0
 
@@ -81,7 +85,7 @@ def fetch_playlist_data(playlist_id: str) -> dict:
         "id": playlist_id,
         "title": entity.get("name") or entity.get("title") or "Untitled Playlist",
         "owner": entity.get("subtitle") or "Spotify User",
-        "followers": get_follower_count(playlist_id),
+        "followers": get_owner_profile_followers(playlist_id),
         "tracks": tracks,
     }
 
