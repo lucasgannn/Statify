@@ -30,8 +30,24 @@ def get_owner_profile_followers(playlist_id: str) -> int:
         owner_id = meta.get("owner", {}).get("id")
         if not owner_id:
             return 0
-        user_profile = sp.user(owner_id)
-        return int(user_profile.get("followers", {}).get("total", 0))
+
+        profile_url = f"https://open.spotify.com/user/{owner_id}"
+        req = urllib.request.Request(
+            profile_url,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                )
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+
+        m = re.search(r"([\d,]+)\s+Follower", html, re.IGNORECASE)
+        if m:
+            return int(m.group(1).replace(",", ""))
+        return 0
     except Exception:
         return 0
 
