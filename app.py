@@ -38,15 +38,23 @@ def get_owner_profile_followers(playlist_id: str) -> int:
                 "User-Agent": (
                     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                )
+                ),
+                "Accept-Language": "en-US,en;q=0.9",
             },
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
 
-        m = re.search(r"([\d,]+)\s+Follower", html, re.IGNORECASE)
-        if m:
-            return int(m.group(1).replace(",", ""))
+        patterns = [
+            r'<meta[^>]+name=["\']description["\'][^>]+content=["\'][^"\']*?([\d,]+)\s+Followers?',
+            r'"followers"\s*:\s*\{\s*[^}]*"total"\s*:\s*(\d+)',
+            r'"followersCount"\s*:\s*(\d+)',
+            r"([\d,]+)\s+Followers?",
+        ]
+        for pat in patterns:
+            m = re.search(pat, html, re.IGNORECASE)
+            if m:
+                return int(m.group(1).replace(",", ""))
         return 0
     except Exception:
         return 0
