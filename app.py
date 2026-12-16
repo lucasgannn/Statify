@@ -1,63 +1,14 @@
 import json
-import os
 import re
 import urllib.request
 from flask import Flask, render_template, request, jsonify
-import spotipy
-from spotipy.oauth2 import SpotifyClientCredentials
 
 app = Flask(__name__)
-
-CLIENT_ID = os.environ.get("SPOTIPY_CLIENT_ID")
-CLIENT_SECRET = os.environ.get("SPOTIPY_CLIENT_SECRET")
 
 
 def extract_playlist_id(raw_url: str):
     match = re.search(r"playlist/([a-zA-Z0-9]+)", raw_url.strip())
     return match.group(1) if match else None
-
-
-def get_owner_profile_followers(playlist_id: str) -> int:
-    if not CLIENT_ID or not CLIENT_SECRET:
-        return 0
-    try:
-        auth_manager = SpotifyClientCredentials(
-            client_id=CLIENT_ID,
-            client_secret=CLIENT_SECRET,
-        )
-        sp = spotipy.Spotify(auth_manager=auth_manager)
-        meta = sp.playlist(playlist_id, fields="owner.id")
-        owner_id = meta.get("owner", {}).get("id")
-        if not owner_id:
-            return 0
-
-        profile_url = f"https://open.spotify.com/user/{owner_id}"
-        req = urllib.request.Request(
-            profile_url,
-            headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                ),
-                "Accept-Language": "en-US,en;q=0.9",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-
-        patterns = [
-            r'<meta[^>]+name=["\']description["\'][^>]+content=["\'][^"\']*?([\d,]+)\s+Followers?',
-            r'"followers"\s*:\s*\{\s*[^}]*"total"\s*:\s*(\d+)',
-            r'"followersCount"\s*:\s*(\d+)',
-            r"([\d,]+)\s+Followers?",
-        ]
-        for pat in patterns:
-            m = re.search(pat, html, re.IGNORECASE)
-            if m:
-                return int(m.group(1).replace(",", ""))
-        return 0
-    except Exception:
-        return 0
 
 
 def fetch_playlist_data(playlist_id: str) -> dict:
@@ -109,7 +60,6 @@ def fetch_playlist_data(playlist_id: str) -> dict:
         "id": playlist_id,
         "title": entity.get("name") or entity.get("title") or "Untitled Playlist",
         "owner": entity.get("subtitle") or "Spotify User",
-        "followers": get_owner_profile_followers(playlist_id),
         "tracks": tracks,
     }
 
