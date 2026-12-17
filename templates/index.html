@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Statify — Spotify Playlist Analyzer &amp; Comparator</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121212'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%231db954' stroke-width='4'/%3E%3Crect x='20' y='34' width='5' height='12' rx='2' fill='%231db954'/%3E%3Crect x='29.5' y='24' width='5' height='22' rx='2' fill='%231db954'/%3E%3Crect x='39' y='18' width='5' height='28' rx='2' fill='%231db954'/%3E%3C/svg%3E" />
   <style>
     :root {
       --bg: #121212;
@@ -196,12 +195,12 @@
         <button type="button" id="modeCompare">Playlist vs. Playlist</button>
       </div>
 
-      <form class="bar" id="singleForm" action="javascript:void(0);">
+      <form class="bar" id="singleForm">
         <input id="urlInput" type="text" placeholder="https://open.spotify.com/playlist/..." required />
         <button type="submit" class="primary" id="analyzeBtn">Analyze</button>
       </form>
 
-      <form class="compare-stack hidden" id="compareForm" action="javascript:void(0);">
+      <form class="compare-stack hidden" id="compareForm">
         <div class="bar">
           <input id="urlA" type="text" placeholder="Playlist A link (https://open.spotify.com/playlist/...)" required />
         </div>
@@ -242,7 +241,7 @@
           </div>
         </div>
         <p class="muted" style="margin: 6px 0 8px;">
-          Type a vibe or mood to mix with this playlist—clicking Generate Mix again brings in fresh next-best outside songs.
+          Type a vibe or mood to mix with this playlist—it pulls outside songs matching that mood alongside tracks from the playlist.
         </p>
         <div class="gen-controls">
           <input id="vibeQuery" class="gen-input" type="text" placeholder="Vibe / mood to mix in (e.g. upbeat, late night, hype, chill)..." />
@@ -296,7 +295,7 @@
           </div>
         </div>
         <p class="muted" style="margin: 6px 0 10px;">
-          <strong>Mixed Vibe Blend</strong> weaves A, B, and outside vibe-matched tracks. <strong>Mega Two-Vibe + Extras</strong> builds one big playlist combining A, B, and outside songs. <strong>AI Cross-Vibe</strong> curates outside tracks that bridge both moods. Clicking Build Playlist again rotates in fresh songs.
+          <strong>Mixed Vibe Blend</strong> weaves A, B, and outside vibe-matched tracks. <strong>Mega Two-Vibe + Extras</strong> builds one big playlist combining A, B, and outside songs. <strong>AI Cross-Vibe</strong> curates outside tracks that bridge both moods.
         </p>
         <div class="gen-controls">
           <select id="blendMode">
@@ -326,14 +325,6 @@
     let generatedMix = [];
     let generatedBlend = [];
 
-    let singleRoll = 0;
-    let singleHistory = [];
-    let singleLastKey = "";
-
-    let blendRoll = 0;
-    let blendHistory = [];
-    let blendLastKey = "";
-
     function fmt(sec) {
       const s = Math.max(0, Math.round(sec));
       return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -344,10 +335,6 @@
         .split(",")
         .map((a) => a.trim())
         .filter(Boolean);
-    }
-
-    function trackKey(t) {
-      return `${(t.title || "").trim().toLowerCase()}||${(t.artist || "").trim().toLowerCase()}`;
     }
 
     function summarizeTracks(tracks) {
@@ -428,68 +415,29 @@
       const statusEl = document.getElementById("genStatus");
       const btn = document.getElementById("genBtn");
 
-      const stateKey = `${currentPlaylistUrl}||${mood.toLowerCase()}||${limit}`;
-      if (stateKey !== singleLastKey) {
-        singleLastKey = stateKey;
-        singleRoll = 0;
-        singleHistory = [];
-      } else {
-        singleRoll += 1;
-      }
-
       btn.disabled = true;
       statusEl.textContent = mood
-        ? `Finding fresh "${mood}" songs (round #${singleRoll + 1})...`
-        : `Finding fresh outside vibe songs (round #${singleRoll + 1})...`;
+        ? `Mixing "${currentPlaylist.title}" with "${mood}" vibe + outside songs...`
+        : `Mixing "${currentPlaylist.title}" with outside vibe tracks...`;
 
       try {
-        let res = await fetch("/api/single-vibe-mix", {
+        const res = await fetch("/api/single-vibe-mix", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             url: currentPlaylistUrl,
             mood,
             limit,
-            roll: singleRoll,
-            exclude_tracks: singleHistory,
           }),
         });
-        let data = await res.json();
+        const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Could not generate mix.");
 
-        let nextTracks = data.tracks || [];
-        const knownKeys = new Set(singleHistory.map(trackKey));
-        const freshOnly = nextTracks.filter((t) => !knownKeys.has(trackKey(t)));
-
-        if (freshOnly.length < Math.min(4, limit) && singleHistory.length > 0) {
-          singleHistory = [];
-          singleRoll += 1;
-          res = await fetch("/api/single-vibe-mix", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              url: currentPlaylistUrl,
-              mood,
-              limit,
-              roll: singleRoll,
-              exclude_tracks: [],
-            }),
-          });
-          data = await res.json();
-          if (res.ok) nextTracks = data.tracks || [];
-        }
-
-        generatedMix = nextTracks;
-        const seenMap = new Map(singleHistory.map((t) => [trackKey(t), t]));
-        for (const t of generatedMix) {
-          seenMap.set(trackKey(t), { title: t.title, artist: t.artist });
-        }
-        singleHistory = [...seenMap.values()].slice(-120);
-
+        generatedMix = data.tracks || [];
         const outCount = data.outside_count ?? generatedMix.filter((t) => t.is_outside).length;
         statusEl.textContent = mood
-          ? `Round #${singleRoll + 1}: ${generatedMix.length} tracks for "${mood}" (${outCount} outside songs mixed in).`
-          : `Round #${singleRoll + 1}: ${generatedMix.length} tracks (${outCount} outside songs mixed in).`;
+          ? `Generated ${generatedMix.length} tracks for "${mood}" (${outCount} outside songs mixed in).`
+          : `Generated ${generatedMix.length} tracks (${outCount} outside songs mixed in).`;
         renderTrackRows("genList", generatedMix, "No tracks generated.", true);
       } catch (err) {
         statusEl.textContent = err.message;
@@ -508,37 +456,24 @@
     }
 
     async function buildTwoVibePlaylist() {
-      const urlA = document.getElementById("urlA").value.trim();
-      const urlB = document.getElementById("urlB").value.trim();
       const mode = document.getElementById("blendMode").value;
       const vibeNote = document.getElementById("blendVibeInput").value.trim();
       const targetSize = parseInt(document.getElementById("blendSize").value, 10) || 24;
       const statusEl = document.getElementById("blendStatus");
       const btn = document.getElementById("buildBlendBtn");
 
-      const stateKey = `${urlA}||${urlB}||${mode}||${vibeNote.toLowerCase()}||${targetSize}`;
-      if (stateKey !== blendLastKey) {
-        blendLastKey = stateKey;
-        blendRoll = 0;
-        blendHistory = [];
-      } else {
-        blendRoll += 1;
-      }
-
       btn.disabled = true;
-      statusEl.textContent = `Building fresh two-vibe mix (round #${blendRoll + 1})...`;
+      statusEl.textContent = "Building cross-mixed vibe playlist with outside songs...";
 
       try {
         const res = await fetch("/api/blend", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            url_a: urlA,
-            url_b: urlB,
+            url_a: document.getElementById("urlA").value,
+            url_b: document.getElementById("urlB").value,
             vibe_note: vibeNote,
-            count: Math.min(28, Math.max(8, Math.floor(targetSize / 2))),
-            roll: blendRoll,
-            exclude_tracks: blendHistory,
+            count: Math.min(24, Math.max(8, Math.floor(targetSize / 2))),
           }),
         });
         const data = await res.json();
@@ -546,117 +481,87 @@
 
         const a = data.playlist_a;
         const b = data.playlist_b;
-        let extras = data.extra_tracks || [];
-        let aiTracks = data.ai_tracks || [];
-
-        const knownKeys = new Set(blendHistory.map(trackKey));
-        const freshAi = aiTracks.filter((t) => !knownKeys.has(trackKey(t)));
-        const freshExtras = extras.filter((t) => !knownKeys.has(trackKey(t)));
-
-        if (freshAi.length || freshExtras.length) {
-          aiTracks = freshAi.length ? freshAi : aiTracks;
-          extras = freshExtras.length ? freshExtras : extras;
-        } else {
-          blendHistory = [];
-        }
-
+        const extras = data.extra_tracks || [];
+        const aiTracks = data.ai_tracks || [];
         const sa = summarizeTracks(a.tracks);
         const sb = summarizeTracks(b.tracks);
+
         const blendedAvgSec = (sa.avgSec + sb.avgSec) / 2 || 210;
         const blendedExplicitRatio =
           ((parseFloat(sa.explicitPct) || 0) + (parseFloat(sb.explicitPct) || 0)) / 200;
 
         if (mode === "ai-cross-vibe") {
           generatedBlend = aiTracks;
-          statusEl.textContent = `Round #${blendRoll + 1} AI Cross-Vibe Mix: ${generatedBlend.length} outside songs tailored to ${a.title} + ${b.title}.`;
+          statusEl.textContent = `Built AI Cross-Vibe Mix: ${generatedBlend.length} outside songs tailored to ${a.title} + ${b.title}.`;
           renderTrackRows("blendList", generatedBlend, "No AI cross-vibe tracks returned.", true);
+          return;
+        }
+
+        const outsidePool = aiTracks.length ? [...aiTracks, ...extras] : [...extras];
+        const tagA = a.tracks.map((t) => ({ ...t, source: `Playlist A (${a.title})` }));
+        const tagB = b.tracks.map((t) => ({ ...t, source: `Playlist B (${b.title})` }));
+
+        if (mode === "mega-plus-extras") {
+          const combined = [];
+          const maxLen = Math.max(tagA.length, tagB.length, outsidePool.length);
+          const seen = new Set();
+          for (let i = 0; i < maxLen; i++) {
+            for (const bucket of [tagA, outsidePool, tagB]) {
+              if (i < bucket.length) {
+                const item = bucket[i];
+                const key = `${item.title.toLowerCase()}||${item.artist.toLowerCase()}`;
+                if (!seen.has(key)) {
+                  seen.add(key);
+                  combined.push(item);
+                }
+              }
+            }
+          }
+          generatedBlend = combined;
+          const outsideCount = generatedBlend.filter((t) => t.is_outside).length;
+          statusEl.textContent = `Built Mega Two-Vibe + Extras: ${generatedBlend.length} tracks (${outsideCount} outside vibe tracks woven in).`;
         } else {
-          const outsidePool = aiTracks.length ? [...aiTracks, ...extras] : [...extras];
-          const rotateList = (arr, stepShift) => {
+          const scoredExtras = outsidePool
+            .map((t) => ({ ...t, _score: scoreTrackToTarget(t, blendedAvgSec, blendedExplicitRatio, vibeNote) }))
+            .sort((x, y) => y._score - x._score);
+
+          const sliceSize = Math.max(4, Math.floor(targetSize / 3));
+          const pickEvenly = (arr, n) => {
             if (!arr.length) return [];
-            const s = (blendRoll * stepShift) % arr.length;
-            return arr.slice(s).concat(arr.slice(0, s));
+            const step = arr.length / Math.min(n, arr.length);
+            const out = [];
+            for (let i = 0; i < Math.min(n, arr.length); i++) {
+              out.push(arr[Math.floor(i * step)]);
+            }
+            return out;
           };
 
-          const tagA = rotateList(
-            a.tracks.map((t) => ({ ...t, source: `Playlist A (${a.title})` })),
-            4
-          );
-          const tagB = rotateList(
-            b.tracks.map((t) => ({ ...t, source: `Playlist B (${b.title})` })),
-            4
-          );
+          const partA = pickEvenly(tagA, sliceSize);
+          const partB = pickEvenly(tagB, sliceSize);
+          const partExtra = scoredExtras.slice(0, Math.max(sliceSize, targetSize - partA.length - partB.length));
 
-          if (mode === "mega-plus-extras") {
-            const combined = [];
-            const maxLen = Math.max(tagA.length, tagB.length, outsidePool.length);
-            const seen = new Set();
-            for (let i = 0; i < maxLen; i++) {
-              for (const bucket of [tagA, outsidePool, tagB]) {
-                if (i < bucket.length) {
-                  const item = bucket[i];
-                  const key = trackKey(item);
-                  if (!seen.has(key)) {
-                    seen.add(key);
-                    combined.push(item);
-                  }
+          const mixed = [];
+          const seen = new Set();
+          const maxPick = Math.max(partA.length, partB.length, partExtra.length);
+          for (let i = 0; i < maxPick && mixed.length < targetSize; i++) {
+            for (const group of [partA, partExtra, partB]) {
+              if (i < group.length && mixed.length < targetSize) {
+                const item = group[i];
+                const key = `${item.title.toLowerCase()}||${item.artist.toLowerCase()}`;
+                if (!seen.has(key)) {
+                  seen.add(key);
+                  mixed.push(item);
                 }
               }
             }
-            generatedBlend = combined;
-            const outsideCount = generatedBlend.filter((t) => t.is_outside).length;
-            statusEl.textContent = `Round #${blendRoll + 1} Mega Two-Vibe + Extras: ${generatedBlend.length} tracks (${outsideCount} outside vibe tracks woven in).`;
-          } else {
-            const scoredExtras = outsidePool
-              .map((t) => ({ ...t, _score: scoreTrackToTarget(t, blendedAvgSec, blendedExplicitRatio, vibeNote) }))
-              .sort((x, y) => y._score - x._score);
-
-            const sliceSize = Math.max(4, Math.floor(targetSize / 3));
-            const pickEvenly = (arr, n) => {
-              if (!arr.length) return [];
-              const step = arr.length / Math.min(n, arr.length);
-              const out = [];
-              for (let i = 0; i < Math.min(n, arr.length); i++) {
-                out.push(arr[Math.floor(i * step)]);
-              }
-              return out;
-            };
-
-            const partA = pickEvenly(tagA, sliceSize);
-            const partB = pickEvenly(tagB, sliceSize);
-            const partExtra = scoredExtras.slice(0, Math.max(sliceSize, targetSize - partA.length - partB.length));
-
-            const mixed = [];
-            const seen = new Set();
-            const maxPick = Math.max(partA.length, partB.length, partExtra.length);
-            for (let i = 0; i < maxPick && mixed.length < targetSize; i++) {
-              for (const group of [partA, partExtra, partB]) {
-                if (i < group.length && mixed.length < targetSize) {
-                  const item = group[i];
-                  const key = trackKey(item);
-                  if (!seen.has(key)) {
-                    seen.add(key);
-                    mixed.push(item);
-                  }
-                }
-              }
-            }
-
-            generatedBlend = mixed;
-            const outsideCount = mixed.filter((t) => t.is_outside).length;
-            statusEl.textContent = `Round #${blendRoll + 1} Mixed Vibe Blend: ${generatedBlend.length} tracks (${outsideCount} outside vibe songs + tracks from A & B).`;
           }
 
-          renderTrackRows("blendList", generatedBlend, "No tracks could be blended.", true);
+          generatedBlend = mixed;
+          const outsideCount = mixed.filter((t) => t.is_outside).length;
+          statusEl.textContent = `Built Mixed Vibe Blend: ${generatedBlend.length} tracks (${outsideCount} outside vibe songs + tracks from A & B).`;
         }
 
-        const seenBlendMap = new Map(blendHistory.map((t) => [trackKey(t), t]));
-        for (const t of generatedBlend) {
-          if (t.is_outside) {
-            seenBlendMap.set(trackKey(t), { title: t.title, artist: t.artist });
-          }
-        }
-        blendHistory = [...seenBlendMap.values()].slice(-140);
+        renderTrackRows("blendList", generatedBlend, "No tracks could be blended.", true);
       } catch (err) {
         statusEl.textContent = err.message;
       } finally {
@@ -687,43 +592,29 @@
       document.getElementById("msg").textContent = "";
     }
 
-    async function handleSingleAnalyze(e) {
-      if (e && e.preventDefault) e.preventDefault();
+    document.getElementById("modeSingle").addEventListener("click", () => setMode("single"));
+    document.getElementById("modeCompare").addEventListener("click", () => setMode("compare"));
+
+    document.getElementById("singleForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
       const msg = document.getElementById("msg");
       const btn = document.getElementById("analyzeBtn");
-      const rawUrl = (document.getElementById("urlInput").value || "").trim();
-
       msg.className = "msg";
-      if (!rawUrl) {
-        msg.className = "msg error";
-        msg.textContent = "Paste a Spotify playlist URL first.";
-        return;
-      }
-
       msg.textContent = "Analyzing playlist...";
       btn.disabled = true;
 
       try {
+        const rawUrl = document.getElementById("urlInput").value;
         const res = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: rawUrl }),
         });
-        const text = await res.text();
-        let data = {};
-        try {
-          data = text ? JSON.parse(text) : {};
-        } catch (_) {
-          throw new Error(`Server returned non-JSON (${res.status}): ${text.slice(0, 140)}`);
-        }
-        if (!res.ok) throw new Error(data.error || `Request failed (${res.status}).`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Something went wrong.");
 
         currentPlaylist = data;
         currentPlaylistUrl = rawUrl;
-        singleRoll = 0;
-        singleHistory = [];
-        singleLastKey = "";
-
         msg.textContent = "";
         document.body.classList.add("has-results");
         document.getElementById("compareResults").classList.add("hidden");
@@ -731,7 +622,7 @@
         document.getElementById("plTitle").textContent = data.title;
         document.getElementById("plMeta").textContent = `By ${data.owner}`;
 
-        const s = summarizeTracks(data.tracks || []);
+        const s = summarizeTracks(data.tracks);
         document.getElementById("statsGrid").innerHTML = `
           <div class="stat"><div class="stat-label">Total Tracks</div><div class="stat-val">${s.count}</div></div>
           <div class="stat"><div class="stat-label">Total Runtime</div><div class="stat-val">${fmt(s.totalSec)}</div></div>
@@ -740,21 +631,16 @@
           <div class="stat"><div class="stat-label">Explicit Share</div><div class="stat-val">${s.explicitPct}%</div></div>
         `;
 
-        renderInsights(data.tracks || []);
-        await generateMix();
+        renderInsights(data.tracks);
+        generateMix();
         renderView();
       } catch (err) {
         msg.className = "msg error";
-        msg.textContent = err && err.message ? err.message : String(err);
+        msg.textContent = err.message;
       } finally {
         btn.disabled = false;
       }
-    }
-
-    document.getElementById("modeSingle").addEventListener("click", () => setMode("single"));
-    document.getElementById("modeCompare").addEventListener("click", () => setMode("compare"));
-    document.getElementById("singleForm").addEventListener("submit", handleSingleAnalyze);
-    document.getElementById("analyzeBtn").addEventListener("click", handleSingleAnalyze);
+    });
 
     document.getElementById("compareForm").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -773,13 +659,7 @@
             url_b: document.getElementById("urlB").value,
           }),
         });
-        const text = await res.text();
-        let data = {};
-        try {
-          data = text ? JSON.parse(text) : {};
-        } catch (_) {
-          throw new Error(`Server returned non-JSON (${res.status}): ${text.slice(0, 140)}`);
-        }
+        const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Comparison failed.");
 
         const a = data.playlist_a;
@@ -825,15 +705,12 @@
           ? sharedTracks.map((t, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${t.title} <span class="muted">— ${t.artist}</span></span></div>`).join("")
           : `<div class="muted">No exact overlapping tracks found.</div>`;
 
-        blendRoll = 0;
-        blendHistory = [];
-        blendLastKey = "";
         generatedBlend = [];
         document.getElementById("blendStatus").textContent = "";
         document.getElementById("blendList").innerHTML = "";
       } catch (err) {
         msg.className = "msg error";
-        msg.textContent = err && err.message ? err.message : String(err);
+        msg.textContent = err.message;
       } finally {
         btn.disabled = false;
       }
