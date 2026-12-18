@@ -137,6 +137,13 @@
       display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
       gap: 14px; margin-top: 18px;
     }
+    .side-by-side-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px; margin-top: 10px;
+    }
+    @media (max-width: 720px) {
+      .side-by-side-grid { grid-template-columns: 1fr; }
+    }
     .panel {
       background: #1a1a1a; border: 1px solid var(--border);
       border-radius: 12px; padding: 16px;
@@ -177,6 +184,7 @@
     }
     .muted { color: var(--muted); font-size: 0.85rem; }
     .hidden { display: none; }
+    #compareSections { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
   </style>
 </head>
 <body>
@@ -288,33 +296,52 @@
         </div>
       </div>
 
-      <div class="panel" style="margin-top: 14px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-          <h3 class="panel-title" style="margin: 0;">Two-Vibe Playlist Builder</h3>
-          <div style="display: flex; gap: 8px;">
-            <button type="button" id="copyBlendBtn">Copy Output</button>
-            <button type="button" class="primary" id="saveBlendBtn">Save to Spotify</button>
+      <div id="compareSections">
+        <div class="panel" id="sideBySideSection">
+          <div class="pl-header" style="margin-bottom: 8px;">
+            <h3 class="panel-title" style="margin: 0;">Side-by-Side Tracklists</h3>
+            <div class="muted" id="sideBySideMeta"></div>
+          </div>
+          <div class="side-by-side-grid">
+            <div class="panel" style="background: #151515; padding: 12px;">
+              <h4 class="panel-title" id="sideBySideTitleA" style="margin-bottom: 8px;">Playlist A</h4>
+              <div id="sideBySideListA"></div>
+            </div>
+            <div class="panel" style="background: #151515; padding: 12px;">
+              <h4 class="panel-title" id="sideBySideTitleB" style="margin-bottom: 8px;">Playlist B</h4>
+              <div id="sideBySideListB"></div>
+            </div>
           </div>
         </div>
-        <p class="muted" style="margin: 6px 0 10px;">
-          <strong>Mixed Vibe Blend</strong> weaves A, B, and outside vibe-matched tracks. <strong>Mega Two-Vibe + Extras</strong> builds one big playlist combining A, B, and outside songs. <strong>AI Cross-Vibe</strong> curates outside tracks that bridge both moods.
-        </p>
-        <div class="gen-controls">
-          <select id="blendMode">
-            <option value="mixed-vibe">Mixed Vibe Blend (Curated Cross-Vibe)</option>
-            <option value="mega-plus-extras">Mega Two-Vibe + Extra Songs</option>
-            <option value="ai-cross-vibe">AI Cross-Vibe Discovery (Outside Songs)</option>
-          </select>
-          <input id="blendVibeInput" class="gen-input" type="text" placeholder="Optional extra vibe keyword (e.g. late night, chill, hype)..." />
-          <select id="blendSize">
-            <option value="16">16 tracks</option>
-            <option value="24" selected>24 tracks</option>
-            <option value="36">36 tracks</option>
-          </select>
-          <button type="button" class="primary" id="buildBlendBtn">Build Playlist</button>
+
+        <div class="panel" id="blendBuilderSection">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+            <h3 class="panel-title" style="margin: 0;">Two-Vibe Playlist Builder</h3>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" id="copyBlendBtn">Copy Output</button>
+              <button type="button" class="primary" id="saveBlendBtn">Save to Spotify</button>
+            </div>
+          </div>
+          <p class="muted" style="margin: 6px 0 10px;">
+            <strong>Mixed Vibe Blend</strong> weaves A, B, and outside vibe-matched tracks. <strong>Mega Two-Vibe + Extras</strong> builds one big playlist combining A, B, and outside songs. <strong>AI Cross-Vibe</strong> curates outside tracks that bridge both moods.
+          </p>
+          <div class="gen-controls">
+            <select id="blendMode">
+              <option value="mixed-vibe">Mixed Vibe Blend (Curated Cross-Vibe)</option>
+              <option value="mega-plus-extras">Mega Two-Vibe + Extra Songs</option>
+              <option value="ai-cross-vibe">AI Cross-Vibe Discovery (Outside Songs)</option>
+            </select>
+            <input id="blendVibeInput" class="gen-input" type="text" placeholder="Optional extra vibe keyword (e.g. late night, chill, hype)..." />
+            <select id="blendSize">
+              <option value="16">16 tracks</option>
+              <option value="24" selected>24 tracks</option>
+              <option value="36">36 tracks</option>
+            </select>
+            <button type="button" class="primary" id="buildBlendBtn">Build Playlist</button>
+          </div>
+          <div id="blendStatus" class="muted" style="margin-top: 10px;"></div>
+          <div id="blendList" style="margin-top: 8px;"></div>
         </div>
-        <div id="blendStatus" class="muted" style="margin-top: 10px;"></div>
-        <div id="blendList" style="margin-top: 8px;"></div>
       </div>
     </section>
   </div>
@@ -410,6 +437,29 @@
         : `<div class="muted" style="padding: 12px 6px;">${emptyText}</div>`;
     }
 
+    function orderCompareSections(hasGeneratedBlend) {
+      const container = document.getElementById("compareSections");
+      const sideBySide = document.getElementById("sideBySideSection");
+      const blendBuilder = document.getElementById("blendBuilderSection");
+      if (!container || !sideBySide || !blendBuilder) return;
+
+      if (hasGeneratedBlend) {
+        container.appendChild(blendBuilder);
+        container.appendChild(sideBySide);
+      } else {
+        container.appendChild(sideBySide);
+        container.appendChild(blendBuilder);
+      }
+    }
+
+    function renderSideBySidePlaylists(a, b) {
+      document.getElementById("sideBySideTitleA").textContent = `${a.title} (${(a.tracks || []).length})`;
+      document.getElementById("sideBySideTitleB").textContent = `${b.title} (${(b.tracks || []).length})`;
+      document.getElementById("sideBySideMeta").textContent = "Full tracklists side by side";
+      renderTrackRows("sideBySideListA", a.tracks || [], "No tracks in Playlist A.", false);
+      renderTrackRows("sideBySideListB", b.tracks || [], "No tracks in Playlist B.", false);
+    }
+
     async function generateMix() {
       if (!currentPlaylist || !currentPlaylistUrl) return;
       const mood = document.getElementById("vibeQuery").value.trim();
@@ -488,6 +538,8 @@
         const sa = summarizeTracks(a.tracks);
         const sb = summarizeTracks(b.tracks);
 
+        renderSideBySidePlaylists(a, b);
+
         const blendedAvgSec = (sa.avgSec + sb.avgSec) / 2 || 210;
         const blendedExplicitRatio =
           ((parseFloat(sa.explicitPct) || 0) + (parseFloat(sb.explicitPct) || 0)) / 200;
@@ -496,6 +548,7 @@
           generatedBlend = aiTracks;
           statusEl.textContent = `Built AI Cross-Vibe Mix: ${generatedBlend.length} outside songs tailored to ${a.title} + ${b.title}.`;
           renderTrackRows("blendList", generatedBlend, "No AI cross-vibe tracks returned.", true);
+          orderCompareSections(generatedBlend.length > 0);
           return;
         }
 
@@ -564,6 +617,7 @@
         }
 
         renderTrackRows("blendList", generatedBlend, "No tracks could be blended.", true);
+        orderCompareSections(generatedBlend.length > 0);
       } catch (err) {
         statusEl.textContent = err.message;
       } finally {
@@ -707,9 +761,11 @@
           ? sharedTracks.map((t, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${t.title} <span class="muted">— ${t.artist}</span></span></div>`).join("")
           : `<div class="muted">No exact overlapping tracks found.</div>`;
 
+        renderSideBySidePlaylists(a, b);
         generatedBlend = [];
         document.getElementById("blendStatus").textContent = "";
         document.getElementById("blendList").innerHTML = "";
+        orderCompareSections(false);
       } catch (err) {
         msg.className = "msg error";
         msg.textContent = err.message;
