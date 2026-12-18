@@ -173,6 +173,16 @@
     }
     .row:hover { background: var(--surface-hover); }
     .track-num { color: var(--muted); display: inline-block; width: 26px; font-variant-numeric: tabular-nums; }
+    .track-link {
+      color: inherit;
+      text-decoration: none;
+      border-bottom: 1px solid transparent;
+      transition: color 0.12s ease, border-color 0.12s ease;
+    }
+    .track-link:hover {
+      color: var(--green);
+      border-bottom-color: var(--green);
+    }
     .badge {
       display: inline-block; font-size: 0.68rem; font-weight: 700;
       background: #333; color: var(--muted); padding: 1px 5px;
@@ -359,6 +369,32 @@
       return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
     }
 
+    function escapeAttr(val) {
+      return String(val || "")
+        .replace(/&/g, "&")
+        .replace(/"/g, """)
+        .replace(/'/g, "'")
+        .replace(/</g, "<")
+        .replace(/>/g, ">");
+    }
+
+    function getSpotifyTrackUrl(t) {
+      if (t && typeof t.url === "string" && t.url.startsWith("https://open.spotify.com/")) {
+        return t.url;
+      }
+      if (t && typeof t.spotify_url === "string" && t.spotify_url.startsWith("https://open.spotify.com/")) {
+        return t.spotify_url;
+      }
+      if (t && t.external_urls && t.external_urls.spotify) {
+        return t.external_urls.spotify;
+      }
+      if (t && typeof t.uri === "string" && t.uri.startsWith("spotify:track:")) {
+        return `https://open.spotify.com/track/${t.uri.slice("spotify:track:".length)}`;
+      }
+      const query = `${t?.title || ""} ${t?.artist || ""}`.trim();
+      return `https://open.spotify.com/search/${encodeURIComponent(query)}`;
+    }
+
     function parseArtists(artistStr) {
       return (artistStr || "")
         .split(",")
@@ -394,7 +430,7 @@
       document.getElementById("topArtists").innerHTML = topArtists.length
         ? topArtists.map((a, idx) => `
             <div class="artist-item">
-              <span><strong>${idx + 1}.</strong> ${a.name}</span>
+              <span><strong>${idx + 1}.</strong> ${escapeAttr(a.name)}</span>
               <span class="muted">${a.count} ${a.count === 1 ? "song" : "songs"} · ${fmt(a.sec)}</span>
             </div>`).join("")
         : `<div class="muted">No artist data available.</div>`;
@@ -423,17 +459,27 @@
     function renderTrackRows(targetId, tracks, emptyText, showSource = false) {
       const el = document.getElementById(targetId);
       el.innerHTML = tracks.length
-        ? tracks.map((t, i) => `
-            <div class="row">
-              <div>
-                <span class="track-num">${i + 1}</span>
-                <strong>${t.title}</strong>
-                ${t.explicit ? '<span class="badge">E</span>' : ""}
-                <span class="muted"> — ${t.artist}</span>
-                ${showSource && t.source ? `<span class="pill-tag" style="margin-left: 8px;">${t.source}</span>` : ""}
-              </div>
-              <div class="muted" style="font-variant-numeric: tabular-nums;">${fmt(t.sec)}</div>
-            </div>`).join("")
+        ? tracks.map((t, i) => {
+            const href = escapeAttr(getSpotifyTrackUrl(t));
+            const title = escapeAttr(t.title);
+            const artist = escapeAttr(t.artist);
+            const source = showSource && t.source
+              ? `<span class="pill-tag" style="margin-left: 8px;">${escapeAttr(t.source)}</span>`
+              : "";
+            return `
+              <div class="row">
+                <div>
+                  <span class="track-num">${i + 1}</span>
+                  <a class="track-link" href="${href}" target="_blank" rel="noopener noreferrer" title="Open on Spotify">
+                    <strong>${title}</strong>
+                  </a>
+                  ${t.explicit ? '<span class="badge">E</span>' : ""}
+                  <span class="muted"> — ${artist}</span>
+                  ${source}
+                </div>
+                <div class="muted" style="font-variant-numeric: tabular-nums;">${fmt(t.sec)}</div>
+              </div>`;
+          }).join("")
         : `<div class="muted" style="padding: 12px 6px;">${emptyText}</div>`;
     }
 
@@ -754,11 +800,11 @@
         `;
 
         document.getElementById("sharedArtistsBox").innerHTML = sharedArtists.length
-          ? sharedArtists.map((name, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${name}</span></div>`).join("")
+          ? sharedArtists.map((name, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${escapeAttr(name)}</span></div>`).join("")
           : `<div class="muted">No overlapping artists found.</div>`;
 
         document.getElementById("sharedTracksBox").innerHTML = sharedTracks.length
-          ? sharedTracks.map((t, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${t.title} <span class="muted">— ${t.artist}</span></span></div>`).join("")
+          ? sharedTracks.map((t, i) => `<div class="artist-item"><span><strong>${i + 1}.</strong> ${escapeAttr(t.title)} <span class="muted">— ${escapeAttr(t.artist)}</span></span></div>`).join("")
           : `<div class="muted">No exact overlapping tracks found.</div>`;
 
         renderSideBySidePlaylists(a, b);
@@ -780,7 +826,7 @@
         const st = await res.json();
         const authBar = document.getElementById("authBar");
         if (st.logged_in) {
-          authBar.innerHTML = `<span class="muted">Connected as <strong>${st.user_name}</strong> · </span><a href="/logout" style="color: var(--green); font-size: 0.84rem; text-decoration: none; font-weight: 600;">Log out</a>`;
+          authBar.innerHTML = `<span class="muted">Connected as <strong>${escapeAttr(st.user_name)}</strong> · </span><a href="/logout" style="color: var(--green); font-size: 0.84rem; text-decoration: none; font-weight: 600;">Log out</a>`;
         }
       } catch (_) {}
     }
