@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Statify — Spotify Playlist Analyzer &amp; Comparator</title>
+  <title>Statify — Spotify Playlist Analyzer & Comparator</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121212'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%231db954' stroke-width='4'/%3E%3Crect x='20' y='34' width='5' height='12' rx='2' fill='%231db954'/%3E%3Crect x='29.5' y='24' width='5' height='22' rx='2' fill='%231db954'/%3E%3Crect x='39' y='18' width='5' height='28' rx='2' fill='%231db954'/%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121212'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%231db954' stroke-width='4'/%3E%3Crect x='20' y='34' width='5' height='12' rx='2' fill='%231db954'/%3E%3Crect x='29.5' y='24' width='5' height='22' rx='2' fill='%231db954'/%3E%3Crect x='39' y='18' width='5' height='28' rx='2' fill='%231db954'/%3E%3C/svg%3E" />
   <style>
     :root {
       --bg: #121212;
@@ -234,7 +236,7 @@
 
       <div class="panel" style="margin-top: 14px;">
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-          <h3 class="panel-title" style="margin: 0;">Vibe &amp; Remix Mix Generator</h3>
+          <h3 class="panel-title" style="margin: 0;">Vibe & Remix Mix Generator</h3>
           <div style="display: flex; gap: 8px;">
             <button type="button" id="copyGenBtn">Copy Mix</button>
             <button type="button" class="primary" id="saveMixBtn">Save to Spotify</button>
@@ -260,7 +262,7 @@
         <button type="button" data-view="all" class="active">All Tracks</button>
         <button type="button" data-view="longest">Longest First</button>
         <button type="button" data-view="clean">Clean Only</button>
-        <button type="button" data-view="quick">Quick (&lt; 3:00)</button>
+        <button type="button" data-view="quick">Quick (< 3:00)</button>
         <button type="button" id="copyBtn" style="margin-left: auto;">Copy Current List</button>
       </div>
 
@@ -739,8 +741,21 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name: defaultName, tracks }),
         });
+
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
+
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Could not save playlist.");
+        if (!res.ok) {
+          if (data.error && data.error.toLowerCase().includes("connect spotify")) {
+            window.location.href = "/login";
+            return;
+          }
+          throw new Error(data.error || "Could not save playlist.");
+        }
+
         btn.textContent = `Saved (${data.added_count} tracks)!`;
         setTimeout(() => (btn.textContent = prev), 2500);
       } catch (err) {
